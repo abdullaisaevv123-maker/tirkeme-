@@ -18,6 +18,7 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.AppLanguage
+import com.example.data.FirebaseSafety
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
 import com.example.data.LocalWalletStrings
@@ -31,30 +32,41 @@ import com.example.ui.MashyguuApp
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.signOutUser
 import com.example.ui.theme.MashyguuTheme
-import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        runCatching { enableEdgeToEdge() }
+        runCatching { FirebaseSafety.ensureInitialized(applicationContext) }
+
         setContent {
             val context = LocalContext.current
             val app = context.applicationContext as Application
             val prefsRepo = remember(app) { PreferencesRepository(app) }
             val localPrefs by prefsRepo.prefsFlow.collectAsStateWithLifecycle(initialValue = UserPrefs())
             val scope = rememberCoroutineScope()
-            val credentialManager = remember(context) { CredentialManager.create(context) }
+            val credentialManager = remember(context) {
+                runCatching { CredentialManager.create(context) }.getOrNull()
+            }
+            val firebaseAuth = remember(app) { FirebaseSafety.authOrNull(app) }
+            var currentUser by remember(firebaseAuth) {
+                mutableStateOf(runCatching { firebaseAuth?.currentUser }.getOrNull())
+            }
 
-            var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-            DisposableEffect(Unit) {
-                val listener = FirebaseAuth.AuthStateListener { auth ->
-                    currentUser = auth.currentUser
+            DisposableEffect(firebaseAuth) {
+                if (firebaseAuth == null) {
+                    onDispose {}
+                } else {
+                    val listener = FirebaseAuth.AuthStateListener { auth ->
+                        currentUser = runCatching { auth.currentUser }.getOrNull()
+                    }
+                    runCatching { firebaseAuth.addAuthStateListener(listener) }
+                    onDispose {
+                        runCatching { firebaseAuth.removeAuthStateListener(listener) }
+                    }
                 }
-                Firebase.auth.addAuthStateListener(listener)
-                onDispose { Firebase.auth.removeAuthStateListener(listener) }
             }
 
             if (currentUser == null) {
@@ -69,8 +81,9 @@ class MainActivity : ComponentActivity() {
                             onLanguageChange = { lang: AppLanguage ->
                                 scope.launch { prefsRepo.setLanguage(lang) }
                             },
+                            firebaseReady = firebaseAuth != null,
                             onAuthSuccess = {
-                                currentUser = Firebase.auth.currentUser
+                                currentUser = runCatching { firebaseAuth?.currentUser }.getOrNull()
                             }
                         )
                     }
@@ -97,6 +110,7 @@ class MainActivity : ComponentActivity() {
                                 userDisplayName = user.displayName.orEmpty(),
                                 onSignOut = {
                                     signOutUser(
+                                        context = context,
                                         credentialManager = credentialManager,
                                         scope = scope,
                                         onComplete = { currentUser = null }

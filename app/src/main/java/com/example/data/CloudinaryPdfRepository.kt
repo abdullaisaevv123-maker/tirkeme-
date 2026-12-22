@@ -57,17 +57,19 @@ class CloudinaryPdfRepository(
         .build()
 
     private val cloudName: String
-        get() = BuildConfig.CLOUDINARY_CLOUD_NAME.trim()
+        get() = runCatching { BuildConfig.CLOUDINARY_CLOUD_NAME.trim() }.getOrDefault("")
 
     private val uploadPreset: String
-        get() = BuildConfig.CLOUDINARY_UPLOAD_PRESET.trim()
+        get() = runCatching { BuildConfig.CLOUDINARY_UPLOAD_PRESET.trim() }.getOrDefault("")
 
     val isConfigured: Boolean
-        get() = cloudName.isNotBlank() &&
-            !cloudName.startsWith("MY_") &&
-            CLOUD_NAME_REGEX.matches(cloudName) &&
-            uploadPreset.isNotBlank() &&
-            !uploadPreset.startsWith("MY_")
+        get() = runCatching {
+            cloudName.isNotBlank() &&
+                !cloudName.startsWith("MY_") &&
+                CLOUD_NAME_REGEX.matches(cloudName) &&
+                uploadPreset.isNotBlank() &&
+                !uploadPreset.startsWith("MY_")
+        }.getOrDefault(false)
 
     fun isAllowedCloudinaryRawUrl(urlString: String): Boolean {
         val url = urlString.toHttpUrlOrNull() ?: return false

@@ -210,10 +210,11 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
         )
     )
 
-    private val auth = Firebase.auth
+    private val auth
+        get() = runCatching { Firebase.auth }.getOrNull()
 
     private fun requireUserId(): String {
-        val uid = auth.currentUser?.uid
+        val uid = runCatching { auth?.currentUser?.uid }.getOrNull()
         check(!uid.isNullOrBlank()) { "User must be signed in with Google before accessing Firestore." }
         return uid
     }
@@ -224,7 +225,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+        if (exceptionToLog != null && runCatching { auth?.currentUser?.uid }.getOrNull() == uid) {
             handleFirestoreError(exceptionToLog, operation, path)
         }
         throw error
