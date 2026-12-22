@@ -25,15 +25,33 @@ jobs:
               -storepass android \
               -alias androiddebugkey \
               -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+
+      - name: Print debug keystore SHA fingerprints
+        run: |
+          keytool -list -v \
+            -keystore debug.keystore \
+            -alias androiddebugkey \
+            -storepass android \
+            -keypass android | grep -E "SHA1:|SHA256:" || true
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug
+
+      - name: Print APK signing SHA fingerprints
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ -f "$APK_PATH" ]; then
+            unzip -p "$APK_PATH" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" 2>/dev/null | \
+              keytool -printcert 2>/dev/null | grep -E "SHA1:|SHA256:" || true
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
