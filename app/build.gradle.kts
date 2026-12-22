@@ -133,8 +133,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     // implementation(libs.navigation.compose)
-    // implementation(libs.room.ktx)
-    // implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    implementation(libs.room.runtime)
     // implementation(libs.coil.compose)
     // implementation(libs.converter.moshi)
     // implementation(libs.firebase.ai)
@@ -165,6 +165,6 @@ dependencies {
     androidTestImplementation(libs.androidx.runner)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
-    // "ksp"(libs.room.compiler)
+    "ksp"(libs.room.compiler)
     // "ksp"(libs.moshi.kotlin.codegen)
 }
