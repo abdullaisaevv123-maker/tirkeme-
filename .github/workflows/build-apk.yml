@@ -39,6 +39,23 @@ jobs:
             -storepass android \
             -keypass android | grep -E "SHA1:|SHA256:" || true
 
+      - name: Write Cloudinary local.properties & .env
+        env:
+          CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
+          CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
+          CLOUDINARY_UPLOAD_PRESET: ${{ secrets.CLOUDINARY_UPLOAD_PRESET }}
+        run: |
+          cat <<EOF >> local.properties
+          CLOUDINARY_CLOUD_NAME=$CLOUDINARY_CLOUD_NAME
+          CLOUDINARY_API_KEY=$CLOUDINARY_API_KEY
+          CLOUDINARY_UPLOAD_PRESET=$CLOUDINARY_UPLOAD_PRESET
+          EOF
+          cat <<EOF > .env
+          CLOUDINARY_CLOUD_NAME=$CLOUDINARY_CLOUD_NAME
+          CLOUDINARY_API_KEY=$CLOUDINARY_API_KEY
+          CLOUDINARY_UPLOAD_PRESET=$CLOUDINARY_UPLOAD_PRESET
+          EOF
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
