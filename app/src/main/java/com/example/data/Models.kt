@@ -28,14 +28,23 @@ enum class AppTab(val label: String) {
     BOOK("Китеп"),
     VIDEO("Видео"),
     TRAINING("Тренинг"),
-    PROFILE("Профиль"),
-    ADMIN("Админ")
+    RECIPES("Рецепттер"),
+    PROFILE("Профиль")
 }
 
 enum class UploadContentType {
     PDF,
     VIDEO,
-    COURSE
+    COURSE,
+    RECIPE,
+    ARTICLE
+}
+
+enum class PurchasedFilter {
+    BOOK,
+    VIDEO,
+    TRAINING,
+    RECIPE
 }
 
 enum class GuideTopicId {
@@ -75,16 +84,23 @@ data class ReadingProgressItem(
     val totalBlocks: Int
 )
 
+data class PdfPageItem(
+    val index: Int = 0,
+    val imageUrl: String = ""
+)
+
 data class SharedPdfItem(
     val id: String,
     val title: String,
     val description: String = "",
     val previewText: String = "",
     val priceKgs: Int = 0,
-    val secureUrl: String,
-    val publicId: String,
+    val secureUrl: String = "",
+    val publicId: String = "",
     val pageCount: Int,
-    val fileSizeBytes: Long,
+    val fileSizeBytes: Long = 0L,
+    val freePreviewPages: Int = 3,
+    val isPagedMode: Boolean = false,
     val coverThumbBase64: String = "",
     val coverImageUrl: String = "",
     val language: AppLanguage = AppLanguage.KY,
@@ -100,8 +116,9 @@ data class SharedVideoItem(
     val description: String = "",
     val previewText: String = "",
     val priceKgs: Int = 0,
-    val videoUrl: String,
-    val videoPublicId: String,
+    val videoUrl: String = "",
+    val videoPublicId: String = "",
+    val chunkCount: Int = 0,
     val coverImageUrl: String = "",
     val coverThumbBase64: String = "",
     val fileSizeBytes: Long = 0L,
@@ -111,6 +128,14 @@ data class SharedVideoItem(
     val uploadedByUid: String,
     val uploadedByName: String,
     val createdAtMillis: Long
+)
+
+data class VideoCommentItem(
+    val id: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val text: String = "",
+    val createdAtMillis: Long = 0L
 )
 
 data class SharedCourseItem(
@@ -130,6 +155,50 @@ data class SharedCourseItem(
     val uploadedByUid: String,
     val uploadedByName: String,
     val createdAtMillis: Long
+)
+
+data class RecipeItem(
+    val id: String = "",
+    val title: String = "",
+    val summary: String = "",
+    val ingredients: String = "",
+    val instructions: String = "",
+    val prepMinutes: Int = 15,
+    val priceKgs: Int = 0,
+    val imageUrl: String = "",
+    val imageThumbBase64: String = "",
+    val language: AppLanguage = AppLanguage.KY,
+    val isAdultContent: Boolean = false,
+    val uploadedByUid: String = "",
+    val uploadedByName: String = "",
+    val createdAtMillis: Long = 0L
+)
+
+data class ArticleItem(
+    val id: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val body: String = "",
+    val coverImageUrl: String = "",
+    val coverThumbBase64: String = "",
+    val linkedType: String = "", // "", "PDF", "VIDEO", "COURSE", "RECIPE"
+    val linkedItemId: String = "",
+    val linkedItemTitle: String = "",
+    val language: String = "ALL", // "ALL", "KY", "RU", "UZ"
+    val isPinned: Boolean = false,
+    val authorUid: String = "",
+    val authorName: String = "",
+    val createdAtMillis: Long = 0L
+)
+
+data class PaymentBankItem(
+    val id: String = "",
+    val name: String = "",
+    val accountNumber: String = "",
+    val recipientName: String = "",
+    val qrImageUrl: String = "",
+    val qrThumbBase64: String = "",
+    val sortOrder: Int = 0
 )
 
 enum class TopUpBank(val label: String) {
@@ -169,7 +238,10 @@ data class TopUpRequestItem(
     val userName: String = "",
     val userEmail: String = "",
     val bank: TopUpBank = TopUpBank.MBANK,
+    val bankId: String = "",
+    val bankName: String = "",
     val amountKgs: Int = 0,
+    val approvedAmountKgs: Int = 0,
     val senderPhone: String = "",
     val receiptUrl: String = "",
     val receiptThumbBase64: String = "",

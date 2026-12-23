@@ -451,6 +451,7 @@ fun AdminUploadSheet(
                         }
 
                         UploadContentType.COURSE -> Unit
+                        UploadContentType.RECIPE, UploadContentType.ARTICLE -> Unit
                     }
 
                     OutlinedButton(
@@ -526,6 +527,7 @@ fun AdminUploadSheet(
                                         )
                                     }
                                 }
+                                UploadContentType.RECIPE, UploadContentType.ARTICLE -> Unit
                             }
                         },
                         enabled = !isUploading && isCloudinaryConfigured,

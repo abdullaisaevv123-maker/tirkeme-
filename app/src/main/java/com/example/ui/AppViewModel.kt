@@ -17,11 +17,13 @@ import com.example.data.ADMIN_EMAIL
 import com.example.data.AppDatabase
 import com.example.data.AppLanguage
 import com.example.data.AppTab
+import com.example.data.ArticleItem
 import com.example.data.BookChapter
 import com.example.data.BookRepository
 import com.example.data.BreathingPhase
 import com.example.data.ChapterSearchResult
 import com.example.data.CloudSyncRepository
+import com.example.data.CloudV2Repository
 import com.example.data.CloudinaryConfigurationException
 import com.example.data.CloudinaryPdfRepository
 import com.example.data.CloudinarySettings
@@ -29,15 +31,19 @@ import com.example.data.GuideTopicId
 import com.example.data.LocalizedContent
 import com.example.data.MeasurementItem
 import com.example.data.NewsItem
+import com.example.data.PaymentBankItem
 import com.example.data.PaymentSettings
 import com.example.data.PaywallTarget
 import com.example.data.PdfLibraryRepository
+import com.example.data.PdfPageItem
 import com.example.data.PreferencesRepository
 import com.example.data.ProgramContent
 import com.example.data.PurchaseItem
+import com.example.data.PurchasedFilter
 import com.example.data.ReaderLineSpacing
 import com.example.data.ReaderThemeMode
 import com.example.data.ReadingProgressItem
+import com.example.data.RecipeItem
 import com.example.data.SelectedMediaInfo
 import com.example.data.SharedCourseItem
 import com.example.data.SharedPdfItem
@@ -51,11 +57,13 @@ import com.example.data.TopUpStatus
 import com.example.data.UploadContentType
 import com.example.data.UserPdfEntity
 import com.example.data.UserPrefs
+import com.example.data.VideoCommentItem
 import com.example.data.WalletAccount
 import com.example.data.extendedStringsFor
 import com.example.data.newsStringsFor
 import com.example.data.stringsFor
 import com.example.data.supportStringsFor
+import com.example.data.v2StringsFor
 import com.example.data.walletStringsFor
 import com.example.ui.theme.ThemeMode
 import com.example.util.AppNotificationHelper
@@ -97,6 +105,9 @@ data class MainUiState(
     val sharedPdfs: List<SharedPdfItem> = emptyList(),
     val sharedVideos: List<SharedVideoItem> = emptyList(),
     val sharedCourses: List<SharedCourseItem> = emptyList(),
+    val recipes: List<RecipeItem> = emptyList(),
+    val articles: List<ArticleItem> = emptyList(),
+    val paymentBanks: List<PaymentBankItem> = emptyList(),
     val paymentSettings: PaymentSettings = PaymentSettings(),
     val wallet: WalletAccount = WalletAccount(),
     val purchases: List<PurchaseItem> = emptyList(),
@@ -116,11 +127,17 @@ data class MainUiState(
     val isImportingPdf: Boolean = false,
     val isUploadingMedia: Boolean = false,
     val mediaUploadProgress: Float? = null,
+    val mediaUploadStatusText: String? = null,
     val isSubmittingTopUp: Boolean = false,
     val isPurchasing: Boolean = false,
     val downloadingSharedPdfId: String? = null,
     val pdfDownloadProgress: Float = 0f,
     val openPdfId: String? = null,
+    val openPagedPdfId: String? = null,
+    val activePagedPdfPages: List<PdfPageItem> = emptyList(),
+    val videoLikesMap: Map<String, Set<String>> = emptyMap(),
+    val activeVideoComments: List<VideoCommentItem> = emptyList(),
+    val purchasedFilter: PurchasedFilter? = null,
     val chapters: List<BookChapter> = emptyList(),
     val isLoadingBook: Boolean = true,
     val searchQuery: String = "",
@@ -131,10 +148,11 @@ data class MainUiState(
     val activeGuideModal: GuideTopicId? = null,
     val isAdminStudioOpen: Boolean = false,
     val adminStudioInitialType: UploadContentType = UploadContentType.PDF,
-    val adminStudioInitialSection: Int = 0,
+    val adminStudioInitialSection: Int = -1,
     val isWalletSheetOpen: Boolean = false,
     val paywallTarget: PaywallTarget? = null,
     val pendingTrainingCourse: SharedCourseItem? = null,
+    val pendingRecipe: RecipeItem? = null,
     val toastMessage: String? = null
 ) {
     val purchasedKeys: Set<String>
@@ -148,6 +166,7 @@ class AppViewModel(
     private val prefsRepo: PreferencesRepository,
     private val bookRepo: BookRepository,
     private val cloudRepo: CloudSyncRepository,
+    private val cloudV2Repo: CloudV2Repository,
     private val pdfRepo: PdfLibraryRepository,
     private val cloudinaryRepo: CloudinaryPdfRepository
 ) : ViewModel() {
@@ -165,15 +184,20 @@ class AppViewModel(
     private val _isImportingPdf = MutableStateFlow(false)
     private val _isUploadingMedia = MutableStateFlow(false)
     private val _mediaUploadProgress = MutableStateFlow<Float?>(null)
+    private val _mediaUploadStatusText = MutableStateFlow<String?>(null)
     private val _isSubmittingTopUp = MutableStateFlow(false)
     private val _isPurchasing = MutableStateFlow(false)
     private val _downloadingSharedPdfId = MutableStateFlow<String?>(null)
     private val _pdfDownloadProgress = MutableStateFlow(0f)
+    private val _openPagedPdfId = MutableStateFlow<String?>(null)
+    private val _activeSocialVideoId = MutableStateFlow<String?>(null)
+    private val _videoLikesMap = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    private val _purchasedFilter = MutableStateFlow<PurchasedFilter?>(null)
     private val _isTimerOpen = MutableStateFlow(false)
     private val _activeGuideModal = MutableStateFlow<GuideTopicId?>(null)
     private val _isAdminStudioOpen = MutableStateFlow(false)
     private val _adminStudioInitialType = MutableStateFlow(UploadContentType.PDF)
-    private val _adminStudioInitialSection = MutableStateFlow(0)
+    private val _adminStudioInitialSection = MutableStateFlow(-1)
     private val _isTestingCloudinary = MutableStateFlow(false)
     private val _isSupportChatOpen = MutableStateFlow(false)
     private val _activeAdminSupportThreadId = MutableStateFlow<String?>(null)
@@ -185,6 +209,7 @@ class AppViewModel(
     private val _isWalletSheetOpen = MutableStateFlow(false)
     private val _paywallTarget = MutableStateFlow<PaywallTarget?>(null)
     private val _pendingTrainingCourse = MutableStateFlow<SharedCourseItem?>(null)
+    private val _pendingRecipe = MutableStateFlow<RecipeItem?>(null)
     private val _toastMessage = MutableStateFlow<String?>(null)
 
     private val _timerState = MutableStateFlow(TimerState())
@@ -276,6 +301,8 @@ class AppViewModel(
                     description = dto.description,
                     previewText = dto.previewText,
                     priceKgs = dto.priceKgs.toInt().coerceAtLeast(0),
+                    freePreviewPages = dto.freePreviewPages.toInt().coerceAtLeast(0),
+                    isPagedMode = dto.isPagedMode,
                     secureUrl = dto.secureUrl,
                     publicId = dto.publicId,
                     pageCount = dto.pageCount.toInt().coerceAtLeast(1),
@@ -306,6 +333,7 @@ class AppViewModel(
                     priceKgs = dto.priceKgs.toInt().coerceAtLeast(0),
                     videoUrl = dto.videoUrl,
                     videoPublicId = dto.videoPublicId,
+                    chunkCount = dto.chunkCount.toInt().coerceAtLeast(0),
                     coverImageUrl = dto.coverImageUrl,
                     coverThumbBase64 = dto.coverThumbBase64,
                     fileSizeBytes = dto.fileSizeBytes,
@@ -415,12 +443,12 @@ class AppViewModel(
     private val safeActiveSupportMessages = combine(
         _isSupportChatOpen,
         _activeAdminSupportThreadId,
-        _activeTab
-    ) { chatOpen, adminThreadId, tab ->
-        Triple(chatOpen, adminThreadId, tab)
-    }.flatMapLatest { (chatOpen, adminThreadId, tab) ->
+        _isAdminStudioOpen
+    ) { chatOpen, adminThreadId, studioOpen ->
+        Triple(chatOpen, adminThreadId, studioOpen)
+    }.flatMapLatest { (chatOpen, adminThreadId, studioOpen) ->
         val targetId = when {
-            isAdmin && tab == AppTab.ADMIN && !adminThreadId.isNullOrBlank() -> adminThreadId
+            isAdmin && studioOpen && !adminThreadId.isNullOrBlank() -> adminThreadId
             !isAdmin && chatOpen -> currentUserId
             else -> null
         }
@@ -430,6 +458,38 @@ class AppViewModel(
                 if (isPureCancellation(e)) throw e
                 emit(emptyList())
             }
+    }
+
+    private val safeRecipes = cloudV2Repo.observeRecipes()
+        .catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
+
+    private val safeArticles = cloudV2Repo.observeArticles()
+        .catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
+
+    private val safePaymentBanks = cloudV2Repo.observePaymentBanks()
+        .catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val safeActivePagedPdfPages = _openPagedPdfId.flatMapLatest { id ->
+        if (id.isNullOrBlank()) flowOf(emptyList())
+        else cloudV2Repo.observePdfPages(id)
+            .catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val safeActiveVideoComments = _activeSocialVideoId.flatMapLatest { id ->
+        if (id.isNullOrBlank()) flowOf(emptyList())
+        else cloudV2Repo.observeVideoComments(id)
+            .catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val safeActiveVideoLikes = _activeSocialVideoId.flatMapLatest { id ->
+        if (id.isNullOrBlank()) flowOf(emptyMap())
+        else cloudV2Repo.observeVideoLikes(id)
+            .onEach { likesSet -> _videoLikesMap.update { it + (id to likesSet) } }
+            .map { _videoLikesMap.value }
+            .catch { e -> if (isPureCancellation(e)) throw e; emit(_videoLikesMap.value) }
     }
 
     private val mergedPrefsFlow = combine(
@@ -534,16 +594,37 @@ class AppViewModel(
         SupportBundle(cfg, testing, userThread, allThreads, chat.first, chat.second, chat.third)
     }
 
+    private val v2Bundle = combine(
+        combine(safeRecipes, safeArticles, safePaymentBanks) { rc, ar, bk -> Triple(rc, ar, bk) },
+        combine(_openPagedPdfId, safeActivePagedPdfPages) { id, pgs -> id to pgs },
+        combine(safeActiveVideoLikes, _videoLikesMap, safeActiveVideoComments) { _, mapVal, cm -> mapVal to cm },
+        combine(_purchasedFilter, _pendingRecipe, _mediaUploadStatusText) { pf, pr, st -> Triple(pf, pr, st) }
+    ) { content, paged, social, misc ->
+        V2Bundle(
+            recipes = content.first,
+            articles = content.second,
+            paymentBanks = content.third,
+            openPagedPdfId = paged.first,
+            activePagedPdfPages = paged.second,
+            videoLikesMap = social.first,
+            activeVideoComments = social.second,
+            purchasedFilter = misc.first,
+            pendingRecipe = misc.second,
+            uploadStatusText = misc.third
+        )
+    }
+
     val uiState: StateFlow<MainUiState> = combine(
         cloudBundle,
         mediaBundle,
         walletBundle,
         bookAndPdfBundle,
-        combine(overlayBundle, supportBundle, newsBundle) { ov, sp, nw -> Triple(ov, sp, nw) }
-    ) { cloud, media, wallet, bp, ovSpNw ->
-        val overlay = ovSpNw.first
-        val support = ovSpNw.second
-        val news = ovSpNw.third
+        combine(overlayBundle, supportBundle, newsBundle, v2Bundle) { ov, sp, nw, v2 -> V2CombinedTail(ov, sp, nw, v2) }
+    ) { cloud, media, wallet, bp, tail ->
+        val overlay = tail.overlay
+        val support = tail.support
+        val news = tail.news
+        val v2 = tail.v2
         cloudinaryRepo.updateRuntimeSettings(support.cloudinarySettings)
         MainUiState(
             userId = currentUserId,
@@ -558,6 +639,9 @@ class AppViewModel(
             sharedPdfs = media.pdfs,
             sharedVideos = media.videos,
             sharedCourses = media.courses,
+            recipes = v2.recipes,
+            articles = v2.articles,
+            paymentBanks = v2.paymentBanks,
             paymentSettings = wallet.payCfg,
             wallet = wallet.wallet,
             purchases = wallet.purchases,
@@ -577,11 +661,17 @@ class AppViewModel(
             isImportingPdf = bp.pdfCore.importing,
             isUploadingMedia = bp.pdfCore.uploading,
             mediaUploadProgress = bp.pdfCore.uploadProgress,
+            mediaUploadStatusText = v2.uploadStatusText,
             isSubmittingTopUp = wallet.overlay.submitting,
             isPurchasing = wallet.overlay.purchasing,
             downloadingSharedPdfId = media.downloadingId,
             pdfDownloadProgress = media.downloadProgress,
             openPdfId = bp.pdfCore.openPdfId,
+            openPagedPdfId = v2.openPagedPdfId,
+            activePagedPdfPages = v2.activePagedPdfPages,
+            videoLikesMap = v2.videoLikesMap,
+            activeVideoComments = v2.activeVideoComments,
+            purchasedFilter = v2.purchasedFilter,
             chapters = bp.uiCore.chapters,
             isLoadingBook = bp.uiCore.loading,
             searchQuery = bp.uiCore.query,
@@ -596,6 +686,7 @@ class AppViewModel(
             isWalletSheetOpen = wallet.overlay.walletOpen,
             paywallTarget = wallet.overlay.paywallTarget,
             pendingTrainingCourse = overlay.pendingCourse,
+            pendingRecipe = v2.pendingRecipe,
             toastMessage = overlay.toast
         )
     }.stateIn(
@@ -626,6 +717,7 @@ class AppViewModel(
     private fun currentWalletStrings() = walletStringsFor(uiState.value.prefs.language)
     private fun currentSupport() = supportStringsFor(uiState.value.prefs.language)
     private fun currentNewsStrings() = newsStringsFor(uiState.value.prefs.language)
+    private fun currentV2() = v2StringsFor(uiState.value.prefs.language)
 
     private fun fireLoudAlert(notificationId: Int, title: String, body: String) {
         val sp = currentSupport()
@@ -836,7 +928,6 @@ class AppViewModel(
     }
 
     fun selectTab(tab: AppTab) {
-        if (tab == AppTab.ADMIN && !isAdmin) return
         _activeTab.value = tab
     }
 
@@ -848,12 +939,11 @@ class AppViewModel(
         _activeGuideModal.value = null
     }
 
-    fun openAdminStudio(initialType: UploadContentType = UploadContentType.PDF, initialSection: Int = 0) {
+    fun openAdminStudio(initialType: UploadContentType = UploadContentType.PDF, initialSection: Int = -1) {
         if (!isAdmin) return
         _adminStudioInitialType.value = initialType
         _adminStudioInitialSection.value = initialSection
-        _isAdminStudioOpen.value = false
-        _activeTab.value = AppTab.ADMIN
+        _isAdminStudioOpen.value = true
     }
 
     fun closeAdminStudio() {
@@ -1010,6 +1100,40 @@ class AppViewModel(
         )
     }
 
+    fun openPaywallForPdf(pdf: SharedPdfItem) {
+        if (!isAdmin && !uiState.value.prefs.isAdult && pdf.isAdultContent) {
+            _toastMessage.value = currentExtended().adultBlockedToast
+            return
+        }
+        _paywallTarget.value = PaywallTarget(
+            itemType = UploadContentType.PDF,
+            itemId = pdf.id,
+            title = pdf.title,
+            previewText = pdf.previewText.ifBlank { pdf.description },
+            priceKgs = pdf.priceKgs,
+            coverThumbBase64 = pdf.coverThumbBase64,
+            language = pdf.language,
+            isAdultContent = pdf.isAdultContent
+        )
+    }
+
+    fun openPaywallForRecipe(recipe: RecipeItem) {
+        if (!isAdmin && !uiState.value.prefs.isAdult && recipe.isAdultContent) {
+            _toastMessage.value = currentExtended().adultBlockedToast
+            return
+        }
+        _paywallTarget.value = PaywallTarget(
+            itemType = UploadContentType.RECIPE,
+            itemId = recipe.id,
+            title = recipe.title,
+            previewText = recipe.summary,
+            priceKgs = recipe.priceKgs,
+            coverThumbBase64 = recipe.imageThumbBase64,
+            language = recipe.language,
+            isAdultContent = recipe.isAdultContent
+        )
+    }
+
     fun openCourseOnTrainingTab(course: SharedCourseItem) {
         val unlocked = isAdmin || course.priceKgs == 0 ||
             uiState.value.purchasedKeys.contains(PurchaseItem.keyFor(UploadContentType.COURSE, course.id))
@@ -1023,6 +1147,56 @@ class AppViewModel(
 
     fun clearPendingTrainingCourse() {
         _pendingTrainingCourse.value = null
+    }
+
+    fun clearPendingRecipe() {
+        _pendingRecipe.value = null
+    }
+
+    fun openPurchasedItems(filter: PurchasedFilter) {
+        _purchasedFilter.value = filter
+    }
+
+    fun closePurchasedItems() {
+        _purchasedFilter.value = null
+    }
+
+    fun openArticleTarget(linkedType: String, linkedItemId: String) {
+        when (linkedType) {
+            "PDF" -> uiState.value.sharedPdfs.find { it.id == linkedItemId }?.let { openSharedPdf(it) }
+                ?: run { _activeTab.value = AppTab.BOOK }
+            "VIDEO" -> {
+                val vid = uiState.value.sharedVideos.find { it.id == linkedItemId }
+                if (vid != null && !isAdmin && vid.priceKgs > 0 &&
+                    !uiState.value.purchasedKeys.contains(PurchaseItem.keyFor(UploadContentType.VIDEO, vid.id))
+                ) openPaywallForVideo(vid)
+                else _activeTab.value = AppTab.VIDEO
+            }
+            "COURSE" -> uiState.value.sharedCourses.find { it.id == linkedItemId }?.let { openCourseOnTrainingTab(it) }
+                ?: run { _activeTab.value = AppTab.TRAINING }
+            "RECIPE" -> {
+                val rc = uiState.value.recipes.find { it.id == linkedItemId }
+                if (rc != null) {
+                    val unlocked = isAdmin || rc.priceKgs == 0 ||
+                        uiState.value.purchasedKeys.contains(PurchaseItem.keyFor(UploadContentType.RECIPE, rc.id))
+                    if (unlocked) {
+                        _pendingRecipe.value = rc
+                        _activeTab.value = AppTab.RECIPES
+                    } else openPaywallForRecipe(rc)
+                } else _activeTab.value = AppTab.RECIPES
+            }
+        }
+    }
+
+    fun openPurchaseItem(purchase: PurchaseItem) {
+        _purchasedFilter.value = null
+        when (purchase.itemType) {
+            UploadContentType.PDF -> openArticleTarget("PDF", purchase.itemId)
+            UploadContentType.VIDEO -> openArticleTarget("VIDEO", purchase.itemId)
+            UploadContentType.COURSE -> openArticleTarget("COURSE", purchase.itemId)
+            UploadContentType.RECIPE -> openArticleTarget("RECIPE", purchase.itemId)
+            UploadContentType.ARTICLE -> Unit
+        }
     }
 
     fun clearToast() {
@@ -1200,6 +1374,69 @@ class AppViewModel(
         }
     }
 
+    fun submitDynamicTopUpRequest(
+        bankItem: PaymentBankItem?,
+        amountKgs: Int,
+        senderPhone: String,
+        receiptUri: Uri?,
+        note: String
+    ) {
+        if (_isSubmittingTopUp.value) return
+        val hasPending = uiState.value.topUpRequests.any {
+            it.userId == currentUserId && it.status == TopUpStatus.PENDING
+        }
+        if (hasPending) {
+            _toastMessage.value = currentSupport().receiptPendingBlockedToast
+            return
+        }
+        viewModelScope.launch {
+            _isSubmittingTopUp.value = true
+            var receiptUrl = ""
+            var receiptThumb = ""
+            if (receiptUri != null) {
+                receiptThumb = cloudinaryRepo.createTinyImageThumbBase64(receiptUri, maxWidthPx = 420, quality = 68)
+                if (cloudinaryRepo.isConfigured) {
+                    val compressed = cloudinaryRepo.createCompressedImageFile(receiptUri, maxSidePx = 1080, quality = 75).getOrNull()
+                    if (compressed != null) {
+                        val uploaded = cloudinaryRepo.uploadRawFile(compressed, "image/jpeg", "mashyguu_receipts")
+                        receiptUrl = uploaded.getOrNull()?.secureUrl.orEmpty()
+                        compressed.delete()
+                    }
+                }
+            }
+            val displayName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+            val res = cloudV2Repo.submitDynamicTopUpRequest(
+                userName = displayName,
+                userEmail = userEmail,
+                bankItem = bankItem,
+                amountKgs = amountKgs,
+                senderPhone = senderPhone,
+                receiptUrl = receiptUrl,
+                receiptThumbBase64 = receiptThumb,
+                note = note
+            )
+            if (res.isSuccess) {
+                val sp = currentSupport()
+                val bankLabel = bankItem?.name ?: "QR"
+                val amtStr = if (amountKgs > 0) "$amountKgs сом" else "чек боюнча"
+                val noteSuffix = if (note.isNotBlank()) "\n$note" else ""
+                cloudRepo.recordReceiptSupportMessage(
+                    userName = displayName,
+                    userEmail = userEmail,
+                    bank = TopUpBank.MBANK,
+                    amountKgs = amountKgs.coerceAtLeast(1),
+                    receiptThumbBase64 = receiptThumb,
+                    summaryText = "$bankLabel: $amtStr$noteSuffix\n${sp.receiptSentBannerTitle} ${sp.receiptSentBannerBody}"
+                )
+                _isSubmittingTopUp.value = false
+                _toastMessage.value = "${sp.receiptSentBannerTitle} ${sp.receiptSentBannerBody}"
+            } else {
+                _isSubmittingTopUp.value = false
+                _toastMessage.value = currentExtended().studioUploadFailed
+            }
+        }
+    }
+
     fun confirmPurchase() {
         val target = _paywallTarget.value ?: return
         if (_isPurchasing.value) return
@@ -1217,10 +1454,51 @@ class AppViewModel(
                         _pendingTrainingCourse.value = it
                         _activeTab.value = AppTab.TRAINING
                     }
+                    UploadContentType.RECIPE -> uiState.value.recipes.find { it.id == target.itemId }?.let {
+                        _pendingRecipe.value = it
+                        _activeTab.value = AppTab.RECIPES
+                    }
+                    UploadContentType.ARTICLE -> Unit
                 }
             } else {
                 _toastMessage.value = currentWalletStrings().paywallPurchaseFailedToast
             }
+        }
+    }
+
+    fun savePaymentBank(name: String, accountNumber: String, recipientName: String, qrUri: Uri?) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            var qrUrl = ""
+            var qrThumb = ""
+            if (qrUri != null) {
+                qrThumb = cloudinaryRepo.createQrThumbBase64(qrUri)
+                if (cloudinaryRepo.isConfigured) {
+                    val compressed = cloudinaryRepo.createCompressedImageFile(qrUri, maxSidePx = 1080, quality = 85).getOrNull()
+                    if (compressed != null) {
+                        qrUrl = cloudinaryRepo.uploadRawFile(compressed, "image/jpeg", "mashyguu_qrs").getOrNull()?.secureUrl.orEmpty()
+                        compressed.delete()
+                    }
+                }
+            }
+            val res = cloudV2Repo.savePaymentBank(
+                bankId = null,
+                name = name,
+                accountNumber = accountNumber,
+                recipientName = recipientName,
+                qrImageUrl = qrUrl,
+                qrThumbBase64 = qrThumb,
+                sortOrder = uiState.value.paymentBanks.size
+            )
+            _toastMessage.value = if (res.isSuccess) currentWalletStrings().studioRequisitesSavedToast
+            else currentExtended().studioUploadFailed
+        }
+    }
+
+    fun deletePaymentBank(bank: PaymentBankItem) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            cloudV2Repo.deletePaymentBank(bank.id)
         }
     }
 
@@ -1233,11 +1511,14 @@ class AppViewModel(
         }
     }
 
-    fun approveTopUpRequest(request: TopUpRequestItem) {
+    fun approveTopUpRequest(request: TopUpRequestItem, exactAmountKgs: Int = request.amountKgs) {
+        if (!isAdmin || exactAmountKgs <= 0) return
         viewModelScope.launch {
-            val res = cloudRepo.approveTopUpRequest(request)
+            val res = cloudV2Repo.approveTopUpWithExactAmount(request, exactAmountKgs)
             if (res.isSuccess) {
-                _toastMessage.value = currentWalletStrings().studioApprovedToast(request.amountKgs)
+                _toastMessage.value = currentWalletStrings().studioApprovedToast(exactAmountKgs)
+            } else {
+                _toastMessage.value = currentExtended().studioUploadFailed
             }
         }
     }
@@ -1262,6 +1543,7 @@ class AppViewModel(
         description: String,
         previewText: String,
         priceKgs: Int,
+        freePreviewPages: Int,
         language: AppLanguage,
         isAdult: Boolean
     ) {
@@ -1269,11 +1551,13 @@ class AppViewModel(
         viewModelScope.launch {
             _isUploadingMedia.value = true
             _mediaUploadProgress.value = 0f
+            _mediaUploadStatusText.value = null
 
             val localRes = pdfRepo.importPdf(pdfUri, title)
             if (localRes.isFailure) {
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
+                _mediaUploadStatusText.value = null
                 _toastMessage.value = currentStrings().pdfImportError
                 return@launch
             }
@@ -1291,18 +1575,20 @@ class AppViewModel(
             if (coverThumb.isBlank()) coverThumb = pdfRepo.createTinyCoverBase64(pdf)
 
             val localPdfFile = pdfRepo.getPdfFile(pdf.fileName)
-            val uploaded = cloudinaryRepo.uploadRawPdf(localPdfFile) { p -> _mediaUploadProgress.value = p }
-            uploaded.onSuccess { res ->
-                val publish = cloudRepo.publishSharedPdf(
+            val pagesRes = cloudinaryRepo.renderAndUploadPdfPages(localPdfFile) { cur, total ->
+                _mediaUploadProgress.value = cur.toFloat() / total.coerceAtLeast(1).toFloat()
+                _mediaUploadStatusText.value = currentV2().bookUploadingPages(cur, total)
+            }
+            pagesRes.onSuccess { pageUrls ->
+                val publish = cloudV2Repo.publishPagedPdf(
                     pdfId = pdf.id,
                     title = title,
                     description = description,
                     previewText = previewText,
                     priceKgs = priceKgs,
-                    secureUrl = res.secureUrl,
-                    publicId = res.publicId,
-                    pageCount = pdf.pageCount,
-                    fileSizeBytes = res.bytes,
+                    freePreviewPages = freePreviewPages,
+                    pageUrls = pageUrls,
+                    fileSizeBytes = localPdfFile.length(),
                     coverThumbBase64 = coverThumb,
                     coverImageUrl = coverUrl,
                     language = language,
@@ -1311,8 +1597,8 @@ class AppViewModel(
                 )
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
+                _mediaUploadStatusText.value = null
                 if (publish.isSuccess) {
-                    _isAdminStudioOpen.value = false
                     _toastMessage.value = currentExtended().studioPublishedToast
                 } else {
                     _toastMessage.value = formatUploadError(publish.exceptionOrNull() ?: Exception("Firestore error"))
@@ -1320,7 +1606,8 @@ class AppViewModel(
             }.onFailure { err ->
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
-                _toastMessage.value = formatUploadError(err, localPdfFile.length())
+                _mediaUploadStatusText.value = null
+                _toastMessage.value = formatUploadError(err)
             }
         }
     }
@@ -1339,6 +1626,7 @@ class AppViewModel(
         viewModelScope.launch {
             _isUploadingMedia.value = true
             _mediaUploadProgress.value = 0f
+            _mediaUploadStatusText.value = null
 
             val info = cloudinaryRepo.inspectMediaUri(videoUri).getOrNull()
             val ext = info?.extension ?: "mp4"
@@ -1362,43 +1650,204 @@ class AppViewModel(
                 }
             }
 
-            val tempVideoSize = tempVideo.length()
-            val uploaded = cloudinaryRepo.uploadRawFile(tempVideo, mime, "mashyguu_videos") { p ->
-                _mediaUploadProgress.value = p
-            }
-            tempVideo.delete()
+            val videoSize = tempVideo.length()
+            val videoId = "vid_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            val authorName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
 
-            uploaded.onSuccess { res ->
-                val videoId = "vid_${UUID.randomUUID().toString().take(12)}"
-                val publish = cloudRepo.publishSharedVideo(
-                    videoId = videoId,
-                    title = title,
-                    description = description,
-                    previewText = previewText,
-                    priceKgs = priceKgs,
-                    videoUrl = res.secureUrl,
-                    videoPublicId = res.publicId,
-                    coverImageUrl = coverUrl,
-                    coverThumbBase64 = coverThumb,
-                    fileSizeBytes = res.bytes,
-                    durationSec = 0,
-                    language = language,
-                    isAdultContent = isAdult,
-                    uploadedByName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
-                )
-                _isUploadingMedia.value = false
-                _mediaUploadProgress.value = null
-                if (publish.isSuccess) {
-                    _isAdminStudioOpen.value = false
-                    _toastMessage.value = currentExtended().studioPublishedToast
-                } else {
-                    _toastMessage.value = formatUploadError(publish.exceptionOrNull() ?: Exception("Firestore error"))
+            val publishResult: Result<Unit> = if (videoSize > 7L * 1024L * 1024L) {
+                val chunkRes = cloudinaryRepo.uploadChunkedFile(tempVideo) { cur, total ->
+                    _mediaUploadProgress.value = cur.toFloat() / total.coerceAtLeast(1).toFloat()
+                    _mediaUploadStatusText.value = currentV2().videoUploadingChunks(cur, total)
                 }
-            }.onFailure { err ->
-                _isUploadingMedia.value = false
-                _mediaUploadProgress.value = null
-                _toastMessage.value = formatUploadError(err, tempVideoSize)
+                tempVideo.delete()
+                chunkRes.fold(
+                    onSuccess = { chunkUrls ->
+                        cloudV2Repo.publishChunkedVideo(
+                            videoId = videoId,
+                            title = title,
+                            description = description,
+                            previewText = previewText,
+                            priceKgs = priceKgs,
+                            singleVideoUrl = "",
+                            singlePublicId = "",
+                            chunkUrls = chunkUrls,
+                            fileSizeBytes = videoSize,
+                            durationSec = 0,
+                            coverImageUrl = coverUrl,
+                            coverThumbBase64 = coverThumb,
+                            language = language,
+                            isAdultContent = isAdult,
+                            uploadedByName = authorName
+                        )
+                    },
+                    onFailure = { Result.failure(it) }
+                )
+            } else {
+                val upRes = cloudinaryRepo.uploadRawFile(tempVideo, mime, "mashyguu_videos") { p ->
+                    _mediaUploadProgress.value = p
+                }
+                tempVideo.delete()
+                upRes.fold(
+                    onSuccess = { res ->
+                        cloudV2Repo.publishChunkedVideo(
+                            videoId = videoId,
+                            title = title,
+                            description = description,
+                            previewText = previewText,
+                            priceKgs = priceKgs,
+                            singleVideoUrl = res.secureUrl,
+                            singlePublicId = res.publicId,
+                            chunkUrls = emptyList(),
+                            fileSizeBytes = res.bytes,
+                            durationSec = 0,
+                            coverImageUrl = coverUrl,
+                            coverThumbBase64 = coverThumb,
+                            language = language,
+                            isAdultContent = isAdult,
+                            uploadedByName = authorName
+                        )
+                    },
+                    onFailure = { Result.failure(it) }
+                )
             }
+
+            _isUploadingMedia.value = false
+            _mediaUploadProgress.value = null
+            _mediaUploadStatusText.value = null
+            if (publishResult.isSuccess) {
+                _toastMessage.value = currentExtended().studioPublishedToast
+            } else {
+                _toastMessage.value = formatUploadError(publishResult.exceptionOrNull() ?: Exception("Upload error"), videoSize)
+            }
+        }
+    }
+
+    fun publishAdminRecipe(
+        title: String,
+        summary: String,
+        ingredients: String,
+        instructions: String,
+        prepMinutes: Int,
+        priceKgs: Int,
+        language: AppLanguage,
+        isAdult: Boolean,
+        imageUri: Uri?
+    ) {
+        if (!isAdmin || _isUploadingMedia.value) return
+        viewModelScope.launch {
+            _isUploadingMedia.value = true
+            var imgUrl = ""
+            var imgThumb = ""
+            if (imageUri != null) {
+                imgThumb = cloudinaryRepo.createTinyImageThumbBase64(imageUri, maxWidthPx = 420, quality = 65)
+                if (cloudinaryRepo.isConfigured) {
+                    val compressed = cloudinaryRepo.createCompressedImageFile(imageUri, maxSidePx = 1080, quality = 78).getOrNull()
+                    if (compressed != null) {
+                        imgUrl = cloudinaryRepo.uploadRawFile(compressed, "image/jpeg", "mashyguu_recipes").getOrNull()?.secureUrl.orEmpty()
+                        compressed.delete()
+                    }
+                }
+            }
+            val res = cloudV2Repo.publishRecipe(
+                title = title,
+                summary = summary,
+                ingredients = ingredients,
+                instructions = instructions,
+                prepMinutes = prepMinutes,
+                priceKgs = priceKgs,
+                imageUrl = imgUrl,
+                imageThumbBase64 = imgThumb,
+                language = language,
+                isAdultContent = isAdult,
+                uploadedByName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+            )
+            _isUploadingMedia.value = false
+            _toastMessage.value = if (res.isSuccess) currentV2().adminRecipePublishedToast
+            else currentExtended().studioUploadFailed
+        }
+    }
+
+    fun deleteRecipe(recipe: RecipeItem) {
+        if (!isAdmin) return
+        viewModelScope.launch { cloudV2Repo.deleteRecipe(recipe.id) }
+    }
+
+    fun publishAdminArticle(
+        title: String,
+        subtitle: String,
+        body: String,
+        language: String,
+        isPinned: Boolean,
+        imageUri: Uri?,
+        linkedType: String,
+        linkedItemId: String,
+        linkedItemTitle: String
+    ) {
+        if (!isAdmin || _isUploadingMedia.value) return
+        viewModelScope.launch {
+            _isUploadingMedia.value = true
+            var imgUrl = ""
+            var imgThumb = ""
+            if (imageUri != null) {
+                imgThumb = cloudinaryRepo.createTinyImageThumbBase64(imageUri, maxWidthPx = 480, quality = 68)
+                if (cloudinaryRepo.isConfigured) {
+                    val compressed = cloudinaryRepo.createCompressedImageFile(imageUri, maxSidePx = 1200, quality = 80).getOrNull()
+                    if (compressed != null) {
+                        imgUrl = cloudinaryRepo.uploadRawFile(compressed, "image/jpeg", "mashyguu_articles").getOrNull()?.secureUrl.orEmpty()
+                        compressed.delete()
+                    }
+                }
+            }
+            val res = cloudV2Repo.publishArticle(
+                title = title,
+                subtitle = subtitle,
+                body = body,
+                coverImageUrl = imgUrl,
+                coverThumbBase64 = imgThumb,
+                linkedType = linkedType,
+                linkedItemId = linkedItemId,
+                linkedItemTitle = linkedItemTitle,
+                language = language,
+                isPinned = isPinned,
+                authorName = uiState.value.prefs.displayName.ifBlank { currentNewsStrings().authorAdmin }
+            )
+            _isUploadingMedia.value = false
+            _toastMessage.value = if (res.isSuccess) currentV2().adminArticlePublishedToast
+            else currentExtended().studioUploadFailed
+        }
+    }
+
+    fun deleteArticle(article: ArticleItem) {
+        if (!isAdmin) return
+        viewModelScope.launch { cloudV2Repo.deleteArticle(article.id) }
+    }
+
+    fun observeVideoSocial(videoId: String) {
+        _activeSocialVideoId.value = videoId
+    }
+
+    fun toggleVideoLike(videoId: String, currentlyLiked: Boolean) {
+        viewModelScope.launch {
+            // Optimistic UI update
+            _videoLikesMap.update { current ->
+                val set = current[videoId].orEmpty().toMutableSet()
+                if (currentlyLiked) set.remove(currentUserId) else set.add(currentUserId)
+                current + (videoId to set)
+            }
+            cloudV2Repo.toggleVideoLike(videoId, currentlyLiked)
+        }
+    }
+
+    fun addVideoComment(videoId: String, text: String) {
+        val name = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+        viewModelScope.launch {
+            cloudV2Repo.addVideoComment(videoId, name, text)
+        }
+    }
+
+    fun deleteVideoComment(videoId: String, comment: VideoCommentItem) {
+        viewModelScope.launch {
+            cloudV2Repo.deleteVideoComment(videoId, comment.id)
         }
     }
 
@@ -1494,19 +1943,17 @@ class AppViewModel(
             _toastMessage.value = currentExtended().adultBlockedToast
             return
         }
+        // Option 1: Paged books always open so users read `freePreviewPages` free before paywall card
+        if (shared.isPagedMode) {
+            _openReaderChapterId.value = null
+            _openPdfId.value = null
+            _openPagedPdfId.value = shared.id
+            return
+        }
         if (!skipLockCheck && !isAdmin && shared.priceKgs > 0 &&
             !uiState.value.purchasedKeys.contains(PurchaseItem.keyFor(UploadContentType.PDF, shared.id))
         ) {
-            _paywallTarget.value = PaywallTarget(
-                itemType = UploadContentType.PDF,
-                itemId = shared.id,
-                title = shared.title,
-                previewText = shared.previewText.ifBlank { shared.description },
-                priceKgs = shared.priceKgs,
-                coverThumbBase64 = shared.coverThumbBase64,
-                language = shared.language,
-                isAdultContent = shared.isAdultContent
-            )
+            openPaywallForPdf(shared)
             return
         }
         val localId = "cloud_${shared.id}"
@@ -1544,10 +1991,15 @@ class AppViewModel(
         }
     }
 
+    fun closePagedPdfReader() {
+        _openPagedPdfId.value = null
+    }
+
     fun deleteSharedPdf(shared: SharedPdfItem) {
         viewModelScope.launch {
             val localId = "cloud_${shared.id}"
             if (_openPdfId.value == localId) _openPdfId.value = null
+            if (_openPagedPdfId.value == shared.id) _openPagedPdfId.value = null
             val res = cloudRepo.deleteSharedPdf(shared.id)
             if (res.isSuccess) {
                 pdfRepo.removeSharedCache(shared.id)
@@ -1564,17 +2016,22 @@ class AppViewModel(
 
     fun isVideoCached(videoId: String): Boolean {
         val v = uiState.value.sharedVideos.find { it.id == videoId } ?: return false
-        return cloudinaryRepo.hasMediaCache("vid_${v.id}", videoCacheExt(v.videoUrl))
+        return cloudinaryRepo.hasMediaCache("vid_${v.id}", if (v.chunkCount > 0) "mp4" else videoCacheExt(v.videoUrl))
     }
 
     suspend fun ensureVideoCached(video: SharedVideoItem, onProgress: (Float) -> Unit): Result<File> {
-        val ext = videoCacheExt(video.videoUrl)
+        val ext = if (video.chunkCount > 0) "mp4" else videoCacheExt(video.videoUrl)
         val cacheFile = cloudinaryRepo.getMediaCacheFile("vid_${video.id}", ext)
         if (cacheFile.exists() && cacheFile.length() > 0L) {
             onProgress(1f)
             return Result.success(cacheFile)
         }
-        return cloudinaryRepo.downloadRawMediaToFile(video.videoUrl, cacheFile, validatePdfHeader = false, onProgress = onProgress)
+        return if (video.chunkCount > 0) {
+            val urls = cloudV2Repo.getVideoChunkUrls(video.id)
+            cloudinaryRepo.downloadAndAssembleChunks(urls, cacheFile, onProgress)
+        } else {
+            cloudinaryRepo.downloadRawMediaToFile(video.videoUrl, cacheFile, validatePdfHeader = false, onProgress = onProgress)
+        }
     }
 
     fun deleteSharedVideo(video: SharedVideoItem) {
@@ -2055,6 +2512,26 @@ class AppViewModel(
         val lastSeenMillis: Long
     )
 
+    private data class V2Bundle(
+        val recipes: List<RecipeItem>,
+        val articles: List<ArticleItem>,
+        val paymentBanks: List<PaymentBankItem>,
+        val openPagedPdfId: String?,
+        val activePagedPdfPages: List<PdfPageItem>,
+        val videoLikesMap: Map<String, Set<String>>,
+        val activeVideoComments: List<VideoCommentItem>,
+        val purchasedFilter: PurchasedFilter?,
+        val pendingRecipe: RecipeItem?,
+        val uploadStatusText: String?
+    )
+
+    private data class V2CombinedTail(
+        val overlay: OverlayBundle,
+        val support: SupportBundle,
+        val news: NewsBundle,
+        val v2: V2Bundle
+    )
+
     companion object {
         private val ALLOWED_VIDEO_EXTENSIONS = setOf("mp4", "webm", "mov", "mkv", "3gp", "m4v")
     }
@@ -2074,6 +2551,7 @@ class AppViewModel(
                 prefsRepo = PreferencesRepository(application),
                 bookRepo = BookRepository(application),
                 cloudRepo = CloudSyncRepository(application),
+                cloudV2Repo = CloudV2Repository(application),
                 pdfRepo = PdfLibraryRepository(application, db.wellnessDao()),
                 cloudinaryRepo = CloudinaryPdfRepository(application)
             ) as T

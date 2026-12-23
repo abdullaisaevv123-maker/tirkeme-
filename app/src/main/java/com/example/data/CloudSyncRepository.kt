@@ -100,6 +100,8 @@ data class FsSharedPdf(
     val publicId: String = "",
     val pageCount: Long = 1L,
     val fileSizeBytes: Long = 0L,
+    val freePreviewPages: Long = 3L,
+    val isPagedMode: Boolean = false,
     val coverThumbBase64: String = "",
     val coverImageUrl: String = "",
     val language: String = "KY",
@@ -119,6 +121,7 @@ data class FsSharedVideo(
     val priceKgs: Long = 0L,
     val videoUrl: String = "",
     val videoPublicId: String = "",
+    val chunkCount: Long = 0L,
     val coverImageUrl: String = "",
     val coverThumbBase64: String = "",
     val fileSizeBytes: Long = 0L,
@@ -193,7 +196,10 @@ data class FsTopUpRequest(
     val userName: String = "",
     val userEmail: String = "",
     val bank: String = "MBANK",
+    val bankId: String = "",
+    val bankName: String = "",
     val amountKgs: Long = 0L,
+    val approvedAmountKgs: Long = 0L,
     val senderPhone: String = "",
     val receiptUrl: String = "",
     val receiptThumbBase64: String = "",
@@ -906,6 +912,8 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                 UploadContentType.PDF -> "sharedPdfs"
                 UploadContentType.VIDEO -> "sharedVideos"
                 UploadContentType.COURSE -> "sharedCourses"
+                UploadContentType.RECIPE -> "recipes"
+                UploadContentType.ARTICLE -> throw IllegalArgumentException("Articles are free")
             }
             val itemRef = db.collection(collectionName).document(target.itemId)
 
@@ -983,7 +991,10 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
         userName = dto.userName,
         userEmail = dto.userEmail,
         bank = enumValues<TopUpBank>().firstOrNull { it.name == dto.bank } ?: TopUpBank.MBANK,
+        bankId = dto.bankId,
+        bankName = dto.bankName,
         amountKgs = dto.amountKgs.toInt(),
+        approvedAmountKgs = dto.approvedAmountKgs.toInt(),
         senderPhone = dto.senderPhone,
         receiptUrl = dto.receiptUrl,
         receiptThumbBase64 = dto.receiptThumbBase64,

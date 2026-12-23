@@ -15,22 +15,27 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CloudDone
@@ -39,10 +44,13 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -58,13 +66,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,6 +86,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -86,55 +94,81 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppLanguage
+import com.example.data.ArticleItem
 import com.example.data.CloudinarySettings
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
 import com.example.data.LocalNewsStrings
 import com.example.data.LocalSupportStrings
+import com.example.data.LocalV2Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.NewsItem
-import com.example.data.PaymentSettings
+import com.example.data.PaymentBankItem
+import com.example.data.RecipeItem
 import com.example.data.SelectedMediaInfo
 import com.example.data.SharedCourseItem
 import com.example.data.SharedPdfItem
 import com.example.data.SharedVideoItem
 import com.example.data.SupportMessageItem
+import com.example.data.SupportMessageRole
 import com.example.data.SupportThreadItem
 import com.example.data.TopUpRequestItem
 import com.example.data.TopUpStatus
 import com.example.data.UploadContentType
+import com.example.ui.components.AdminArticlesSection
+import com.example.ui.components.AdminBanksManagerCard
 import com.example.ui.components.AdminNewsSection
+import com.example.ui.components.AdminRecipesSection
 import com.example.ui.components.PillBadge
 import kotlinx.coroutines.launch
 
+private const val SEC_LAUNCHER = -1
+private const val SEC_PDF = 0
+private const val SEC_VIDEO = 1
+private const val SEC_RECIPE = 2
+private const val SEC_COURSE = 3
+private const val SEC_ARTICLE = 4
+private const val SEC_NEWS = 5
+private const val SEC_RECEIPTS_BANKS = 6
+private const val SEC_SUPPORT = 7
+private const val SEC_MANAGE = 8
+
+private data class AdminLauncherCardData(
+    val sectionId: Int,
+    val title: String,
+    val icon: ImageVector,
+    val tint: Color,
+    val badgeCount: Int = 0
+)
+
 /**
- * Full-screen 6th tab dedicated to the primary Admin account:
- * 0 = Upload (PDF / Video Shorts / Course + live non-secret Cloudinary config)
- * 1 = Manage published items across KY / RU / UZ
- * 2 = Receipts queue & MBank / O!Bank requisites
- * 3 = Tech Support live Q&A chat threads
+ * Full-screen Admin Panel opened from Profile → Админ панель.
+ * Displays a clean category launcher first; Back from any section returns to launcher,
+ * and Back from launcher closes Admin Studio back to Profile.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdminStudioScreen(
-    initialSection: Int = 0,
-    initialUploadType: UploadContentType = UploadContentType.PDF,
+    initialSection: Int = SEC_LAUNCHER,
     defaultLanguage: AppLanguage,
     isCloudinaryConfigured: Boolean,
     cloudinarySettings: CloudinarySettings,
     isTestingCloudinary: Boolean,
     uploadProgress: Float?,
+    uploadStatusText: String?,
     isUploading: Boolean,
     allPdfs: List<SharedPdfItem>,
     allVideos: List<SharedVideoItem>,
     allCourses: List<SharedCourseItem>,
-    paymentSettings: PaymentSettings,
+    allRecipes: List<RecipeItem>,
+    allArticles: List<ArticleItem>,
+    paymentBanks: List<PaymentBankItem>,
     topUpRequests: List<TopUpRequestItem>,
     supportThreads: List<SupportThreadItem>,
     activeSupportThread: SupportThreadItem?,
     activeSupportMessages: List<SupportMessageItem>,
-    newsList: List<NewsItem> = emptyList(),
-    isPublishingNews: Boolean = false,
+    newsList: List<NewsItem>,
+    isPublishingNews: Boolean,
     onInspectMedia: suspend (Uri) -> Result<SelectedMediaInfo>,
     onSaveCloudinarySettings: (CloudinarySettings) -> Unit,
     onTestCloudinary: (CloudinarySettings) -> Unit,
@@ -145,6 +179,7 @@ fun AdminStudioScreen(
         description: String,
         previewText: String,
         priceKgs: Int,
+        freePreviewPages: Int,
         language: AppLanguage,
         isAdult: Boolean
     ) -> Unit,
@@ -170,14 +205,28 @@ fun AdminStudioScreen(
         language: AppLanguage,
         isAdult: Boolean
     ) -> Unit,
-    onDeletePdf: (SharedPdfItem) -> Unit,
-    onDeleteVideo: (SharedVideoItem) -> Unit,
-    onDeleteCourse: (SharedCourseItem) -> Unit,
-    onSavePaymentSettings: (PaymentSettings) -> Unit,
-    onApproveTopUp: (TopUpRequestItem) -> Unit,
-    onRejectTopUp: (TopUpRequestItem) -> Unit,
-    onSelectSupportThread: (SupportThreadItem?) -> Unit,
-    onSendAdminReply: (SupportThreadItem, String) -> Unit,
+    onPublishRecipe: (
+        title: String,
+        summary: String,
+        ingredients: String,
+        instructions: String,
+        prepMinutes: Int,
+        priceKgs: Int,
+        language: AppLanguage,
+        isAdult: Boolean,
+        imageUri: Uri?
+    ) -> Unit,
+    onPublishArticle: (
+        title: String,
+        subtitle: String,
+        body: String,
+        language: String,
+        isPinned: Boolean,
+        imageUri: Uri?,
+        linkedType: String,
+        linkedItemId: String,
+        linkedItemTitle: String
+    ) -> Unit,
     onPublishNews: (
         title: String,
         summary: String,
@@ -186,826 +235,383 @@ fun AdminStudioScreen(
         language: String,
         isPinned: Boolean,
         imageUri: Uri?
-    ) -> Unit = { _, _, _, _, _, _, _ -> },
-    onDeleteNews: (NewsItem) -> Unit = {},
-    contentPadding: PaddingValues
+    ) -> Unit,
+    onDeletePdf: (SharedPdfItem) -> Unit,
+    onDeleteVideo: (SharedVideoItem) -> Unit,
+    onDeleteCourse: (SharedCourseItem) -> Unit,
+    onDeleteRecipe: (RecipeItem) -> Unit,
+    onDeleteArticle: (ArticleItem) -> Unit,
+    onDeleteNews: (NewsItem) -> Unit,
+    onSaveBank: (name: String, accountNumber: String, recipientName: String, qrUri: Uri?) -> Unit,
+    onDeleteBank: (PaymentBankItem) -> Unit,
+    onApproveTopUp: (TopUpRequestItem, Int) -> Unit,
+    onRejectTopUp: (TopUpRequestItem) -> Unit,
+    onSelectSupportThread: (SupportThreadItem?) -> Unit,
+    onSendAdminReply: (SupportThreadItem, String) -> Unit,
+    onBack: () -> Unit
 ) {
     val s = LocalAppStrings.current
-    val ex = LocalExtendedStrings.current
     val w = LocalWalletStrings.current
     val sp = LocalSupportStrings.current
-    val ns = LocalNewsStrings.current
-    val scope = rememberCoroutineScope()
+    val v2 = LocalV2Strings.current
 
     var section by remember(initialSection) { mutableIntStateOf(initialSection) }
-    var contentType by remember(initialUploadType) { mutableStateOf(initialUploadType) }
-    var targetLanguage by remember(defaultLanguage) { mutableStateOf(defaultLanguage) }
-    var isAdult by remember { mutableStateOf(false) }
-
-    // Upload form state
-    var title by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var previewText by remember { mutableStateOf("") }
-    var priceText by remember { mutableStateOf("0") }
-    var instructions by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("") }
-    var durationText by remember { mutableStateOf("10") }
-    var mainFileUri by remember { mutableStateOf<Uri?>(null) }
-    var mainFileName by remember { mutableStateOf("") }
-    var mainFileSizeBytes by remember { mutableStateOf(0L) }
-    var imageUri by remember { mutableStateOf<Uri?>(null) }
-    var validationError by remember { mutableStateOf<String?>(null) }
-
-    // Cloudinary live config editor
-    var cloudNameInput by remember(cloudinarySettings.cloudName) { mutableStateOf(cloudinarySettings.cloudName) }
-    var presetInput by remember(cloudinarySettings.uploadPreset) { mutableStateOf(cloudinarySettings.uploadPreset) }
-    var showCloudEditor by remember(isCloudinaryConfigured) { mutableStateOf(!isCloudinaryConfigured) }
-
-    // Payment requisites state
-    var mbankNumber by remember(paymentSettings.mbankNumber) { mutableStateOf(paymentSettings.mbankNumber) }
-    var mbankName by remember(paymentSettings.mbankName) { mutableStateOf(paymentSettings.mbankName) }
-    var obankNumber by remember(paymentSettings.obankNumber) { mutableStateOf(paymentSettings.obankNumber) }
-    var obankName by remember(paymentSettings.obankName) { mutableStateOf(paymentSettings.obankName) }
-    var payNote by remember(paymentSettings.note) { mutableStateOf(paymentSettings.note) }
     var previewReceiptBase64 by remember { mutableStateOf<String?>(null) }
 
     val pendingReceiptsCount = remember(topUpRequests) { topUpRequests.count { it.status == TopUpStatus.PENDING } }
     val pendingSupportCount = remember(supportThreads) { supportThreads.count { it.hasUnreadForAdmin || it.awaitingAdminReply } }
+    val totalManagedCount = allPdfs.size + allVideos.size + allCourses.size + allRecipes.size + allArticles.size
 
-    // Pickers (zero broad storage permissions)
-    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            mainFileUri = uri
-            validationError = null
-            scope.launch {
-                val info = onInspectMedia(uri).getOrNull()
-                mainFileName = info?.displayName ?: "PDF"
-                mainFileSizeBytes = info?.sizeBytes ?: 0L
-                if (title.isBlank() && info != null) title = info.displayName.take(80)
-            }
+    val handleBack: () -> Unit = {
+        when {
+            section == SEC_SUPPORT && activeSupportThread != null -> onSelectSupportThread(null)
+            section != SEC_LAUNCHER -> section = SEC_LAUNCHER
+            else -> onBack()
         }
     }
+    BackHandler(onBack = handleBack)
 
-    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            mainFileUri = uri
-            validationError = null
-            scope.launch {
-                val info = onInspectMedia(uri).getOrNull()
-                mainFileName = info?.displayName ?: "Video"
-                mainFileSizeBytes = info?.sizeBytes ?: 0L
-                if (title.isBlank() && info != null) title = info.displayName.take(80)
-            }
-        }
+    val topTitle = when (section) {
+        SEC_PDF -> v2.adminCatPdf
+        SEC_VIDEO -> v2.adminCatVideo
+        SEC_RECIPE -> v2.adminCatRecipe
+        SEC_COURSE -> v2.adminCatExercise
+        SEC_ARTICLE -> v2.adminCatArticle
+        SEC_NEWS -> v2.adminCatNews
+        SEC_RECEIPTS_BANKS -> v2.adminCatReceiptsBanks
+        SEC_SUPPORT -> if (activeSupportThread != null) {
+            activeSupportThread.userName.ifBlank { activeSupportThread.userEmail.ifBlank { v2.adminCatSupport } }
+        } else v2.adminCatSupport
+        SEC_MANAGE -> v2.adminCatManage
+        else -> v2.adminStudioHomeTitle
     }
 
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) imageUri = uri
-    }
-
-    // Active Support Thread detail chat view inside the Admin tab
-    if (section == 3 && activeSupportThread != null) {
-        BackHandler { onSelectSupportThread(null) }
-        var replyDraft by remember(activeSupportThread.userId) { mutableStateOf("") }
-        val msgListState = rememberLazyListState()
-        LaunchedEffect(activeSupportMessages.size) {
-            if (activeSupportMessages.isNotEmpty()) {
-                runCatching { msgListState.animateScrollToItem(activeSupportMessages.size - 1) }
-            }
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = topTitle,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = handleBack, modifier = Modifier.testTag("admin_studio_back")) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.back)
+                    }
+                }
+            )
         }
-
-        Column(
+    ) { innerPadding ->
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .padding(top = contentPadding.calculateTopPadding(), bottom = contentPadding.calculateBottomPadding())
+                .padding(innerPadding)
         ) {
-            Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { onSelectSupportThread(null) }) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = sp.adminBackToThreads)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            activeSupportThread.userName.ifBlank {
-                                activeSupportThread.userEmail.ifBlank { activeSupportThread.userId.take(12) }
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (activeSupportThread.lastTopUpAmountKgs > 0) {
-                            Text(
-                                "${activeSupportThread.lastTopUpBank} • ${activeSupportThread.lastTopUpAmountKgs} ${w.walletCurrency}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                    if (activeSupportThread.awaitingAdminReply) {
-                        PillBadge(
-                            text = sp.adminSupportAwaitingBadge,
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                }
-            }
-
-            LazyColumn(
-                state = msgListState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(activeSupportMessages, key = { it.id }) { msg ->
-                    SupportMessageBubble(
-                        message = msg,
-                        isMine = msg.senderRole == com.example.data.SupportMessageRole.ADMIN
+            when (section) {
+                SEC_LAUNCHER -> {
+                    val cards = listOf(
+                        AdminLauncherCardData(SEC_PDF, v2.adminCatPdf, Icons.Outlined.PictureAsPdf, Color(0xFFD97706)),
+                        AdminLauncherCardData(SEC_VIDEO, v2.adminCatVideo, Icons.Outlined.VideoLibrary, Color(0xFFDC2626)),
+                        AdminLauncherCardData(SEC_RECIPE, v2.adminCatRecipe, Icons.Outlined.RestaurantMenu, Color(0xFF059669)),
+                        AdminLauncherCardData(SEC_COURSE, v2.adminCatExercise, Icons.Outlined.FitnessCenter, Color(0xFF2563EB)),
+                        AdminLauncherCardData(SEC_ARTICLE, v2.adminCatArticle, Icons.AutoMirrored.Outlined.Article, Color(0xFF7C3AED)),
+                        AdminLauncherCardData(SEC_NEWS, v2.adminCatNews, Icons.Outlined.Campaign, Color(0xFF0891B2)),
+                        AdminLauncherCardData(SEC_RECEIPTS_BANKS, v2.adminCatReceiptsBanks, Icons.Outlined.AccountBalance, Color(0xFF16A34A), pendingReceiptsCount),
+                        AdminLauncherCardData(SEC_SUPPORT, v2.adminCatSupport, Icons.Outlined.SupportAgent, Color(0xFFEA580C), pendingSupportCount),
+                        AdminLauncherCardData(SEC_MANAGE, "${v2.adminCatManage} ($totalManagedCount)", Icons.Outlined.Inventory2, Color(0xFF475569))
                     )
-                }
-            }
-
-            Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = replyDraft,
-                        onValueChange = { replyDraft = it.take(1000) },
-                        placeholder = { Text(sp.adminSupportReplyHint) },
-                        maxLines = 3,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("admin_support_reply_input")
-                    )
-                    FilledIconButton(
-                        onClick = {
-                            val clean = replyDraft.trim()
-                            if (clean.isNotEmpty()) {
-                                onSendAdminReply(activeSupportThread, clean)
-                                replyDraft = ""
-                            }
-                        },
-                        enabled = replyDraft.trim().isNotEmpty(),
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("admin_support_send_button")
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = sp.supportSendBtn)
-                    }
-                }
-            }
-        }
-        return
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(
-                top = contentPadding.calculateTopPadding() + 12.dp,
-                bottom = contentPadding.calculateBottomPadding()
-            )
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.padding(horizontal = 16.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.size(44.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Outlined.AdminPanelSettings,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    ex.studioTitle,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    ex.studioSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        // Clean scrollable 5-section Admin tab bar (Upload / Manage / Receipts / Support / News)
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(bottom = 8.dp)
-        ) {
-            item {
-                FilterChip(
-                    selected = section == 0,
-                    onClick = { section = 0 },
-                    label = { Text(ex.studioUploadTab, maxLines = 1) },
-                    modifier = Modifier.testTag("admin_tab_upload")
-                )
-            }
-            item {
-                FilterChip(
-                    selected = section == 1,
-                    onClick = { section = 1 },
-                    label = { Text("${allPdfs.size + allVideos.size + allCourses.size}", maxLines = 1) },
-                    modifier = Modifier.testTag("admin_tab_manage")
-                )
-            }
-            item {
-                FilterChip(
-                    selected = section == 2,
-                    onClick = { section = 2 },
-                    label = {
-                        Text(
-                            if (pendingReceiptsCount > 0) "${sp.adminReceiptsTab} ($pendingReceiptsCount)"
-                            else sp.adminReceiptsTab,
-                            maxLines = 1
-                        )
-                    },
-                    modifier = Modifier.testTag("admin_tab_receipts")
-                )
-            }
-            item {
-                FilterChip(
-                    selected = section == 3,
-                    onClick = { section = 3 },
-                    label = {
-                        Text(
-                            if (pendingSupportCount > 0) "${sp.adminSupportTab} ($pendingSupportCount)"
-                            else sp.adminSupportTab,
-                            maxLines = 1
-                        )
-                    },
-                    modifier = Modifier.testTag("admin_tab_support")
-                )
-            }
-            item {
-                FilterChip(
-                    selected = section == 4,
-                    onClick = { section = 4 },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Outlined.Campaign,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    label = {
-                        Text(
-                            if (newsList.isNotEmpty()) "${ns.adminTabLabel} (${newsList.size})"
-                            else ns.adminTabLabel,
-                            maxLines = 1
-                        )
-                    },
-                    modifier = Modifier.testTag("admin_tab_news")
-                )
-            }
-        }
-
-        if (section == 4) {
-            AdminNewsSection(
-                newsList = newsList,
-                isPublishing = isPublishingNews,
-                onPublishNews = onPublishNews,
-                onDeleteNews = onDeleteNews
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-
-        when (section) {
-            // ---------- 0. UPLOAD + LIVE CLOUDINARY CONFIG ----------
-            0 -> {
-                item {
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isCloudinaryConfigured) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                            } else {
-                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-                            }
-                        ),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isCloudinaryConfigured) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                            else MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
+                        items(cards, key = { it.sectionId }) { item ->
+                            Card(
+                                onClick = { section = item.sectionId },
+                                shape = RoundedCornerShape(22.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { showCloudEditor = !showCloudEditor },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .height(126.dp)
+                                    .testTag("admin_cat_${item.sectionId}")
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        if (isCloudinaryConfigured) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
-                                        contentDescription = null,
-                                        tint = if (isCloudinaryConfigured) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.error
-                                    )
-                                    Column {
+                                Box(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+                                    if (item.badgeCount > 0) {
+                                        Badge(modifier = Modifier.align(Alignment.TopEnd)) {
+                                            Text(item.badgeCount.coerceAtMost(99).toString())
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = item.tint.copy(alpha = 0.14f),
+                                            modifier = Modifier.size(46.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(item.icon, contentDescription = null, tint = item.tint, modifier = Modifier.size(25.dp))
+                                            }
+                                        }
                                         Text(
-                                            sp.cloudinaryCardTitle,
+                                            text = item.title,
                                             style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            if (isCloudinaryConfigured) sp.cloudinaryStatusReady
-                                            else sp.cloudinaryStatusMissing,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
-                                TextButton(onClick = { showCloudEditor = !showCloudEditor }) {
-                                    Text(if (showCloudEditor) s.close else ex.profileEditBtn)
-                                }
-                            }
-
-                            if (showCloudEditor) {
-                                Text(
-                                    sp.cloudinaryCardSub,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                OutlinedTextField(
-                                    value = cloudNameInput,
-                                    onValueChange = { cloudNameInput = it.trim().take(64) },
-                                    label = { Text(sp.cloudinaryCloudNameLabel) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("admin_cloud_name_input")
-                                )
-                                OutlinedTextField(
-                                    value = presetInput,
-                                    onValueChange = { presetInput = it.trim().take(128) },
-                                    label = { Text(sp.cloudinaryPresetLabel) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("admin_cloud_preset_input")
-                                )
-                                Text(
-                                    sp.cloudinaryHint,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            onTestCloudinary(
-                                                CloudinarySettings(cloudNameInput.trim(), presetInput.trim())
-                                            )
-                                        },
-                                        enabled = !isTestingCloudinary && cloudNameInput.isNotBlank() && presetInput.isNotBlank(),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f).height(46.dp)
-                                    ) {
-                                        if (isTestingCloudinary) {
-                                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                        }
-                                        Text(sp.cloudinaryTestBtn)
-                                    }
-                                    Button(
-                                        onClick = {
-                                            onSaveCloudinarySettings(
-                                                CloudinarySettings(cloudNameInput.trim(), presetInput.trim())
-                                            )
-                                        },
-                                        enabled = cloudNameInput.isNotBlank() && presetInput.isNotBlank(),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(46.dp)
-                                            .testTag("admin_cloud_save_button")
-                                    ) {
-                                        Text(sp.cloudinarySaveBtn, fontWeight = FontWeight.Bold)
-                                    }
-                                }
                             }
                         }
                     }
                 }
 
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = contentType == UploadContentType.PDF,
-                            onClick = {
-                                contentType = UploadContentType.PDF
-                                mainFileUri = null; mainFileName = ""; mainFileSizeBytes = 0L; validationError = null
-                            },
-                            label = { Text(ex.studioTypePdf) },
-                            leadingIcon = { Icon(Icons.Outlined.PictureAsPdf, null, Modifier.size(16.dp)) }
-                        )
-                        FilterChip(
-                            selected = contentType == UploadContentType.VIDEO,
-                            onClick = {
-                                contentType = UploadContentType.VIDEO
-                                mainFileUri = null; mainFileName = ""; mainFileSizeBytes = 0L; validationError = null
-                            },
-                            label = { Text(ex.studioTypeVideo) },
-                            leadingIcon = { Icon(Icons.Outlined.VideoLibrary, null, Modifier.size(16.dp)) }
-                        )
-                        FilterChip(
-                            selected = contentType == UploadContentType.COURSE,
-                            onClick = {
-                                contentType = UploadContentType.COURSE
-                                mainFileUri = null; mainFileName = ""; mainFileSizeBytes = 0L; validationError = null
-                            },
-                            label = { Text(ex.studioTypeCourse) },
-                            leadingIcon = { Icon(Icons.Outlined.FitnessCenter, null, Modifier.size(16.dp)) }
-                        )
-                    }
-                }
+                SEC_PDF -> AdminMediaUploadForm(
+                    uploadType = UploadContentType.PDF,
+                    defaultLanguage = defaultLanguage,
+                    isCloudinaryConfigured = isCloudinaryConfigured,
+                    cloudinarySettings = cloudinarySettings,
+                    isTestingCloudinary = isTestingCloudinary,
+                    uploadProgress = uploadProgress,
+                    uploadStatusText = uploadStatusText,
+                    isUploading = isUploading,
+                    onInspectMedia = onInspectMedia,
+                    onSaveCloudinarySettings = onSaveCloudinarySettings,
+                    onTestCloudinary = onTestCloudinary,
+                    onPublishPdf = onPublishPdf,
+                    onPublishVideo = onPublishVideo,
+                    onPublishCourse = onPublishCourse
+                )
 
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(ex.studioTargetLangLabel, style = MaterialTheme.typography.titleSmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AppLanguage.entries.forEach { lang ->
-                                FilterChip(
-                                    selected = targetLanguage == lang,
-                                    onClick = { targetLanguage = lang },
-                                    label = { Text(lang.nativeLabel) }
-                                )
-                            }
-                        }
-                        OutlinedTextField(
-                            value = priceText,
-                            onValueChange = { priceText = it.filter { c -> c.isDigit() }.take(7) },
-                            label = { Text(w.studioPriceLabel) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(ex.studioAdultSwitch, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    Text(ex.studioAdultSub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Switch(checked = isAdult, onCheckedChange = { isAdult = it })
-                            }
-                        }
-                        OutlinedTextField(
-                            value = title,
-                            onValueChange = { title = it.take(100); validationError = null },
-                            label = { Text(ex.studioTitleLabel) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = previewText,
-                            onValueChange = { previewText = it.take(500) },
-                            label = { Text(w.studioPreviewLabel) },
-                            maxLines = 3,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = description,
-                            onValueChange = { description = it.take(600) },
-                            label = { Text(ex.studioDescLabel) },
-                            maxLines = 3,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                SEC_VIDEO -> AdminMediaUploadForm(
+                    uploadType = UploadContentType.VIDEO,
+                    defaultLanguage = defaultLanguage,
+                    isCloudinaryConfigured = isCloudinaryConfigured,
+                    cloudinarySettings = cloudinarySettings,
+                    isTestingCloudinary = isTestingCloudinary,
+                    uploadProgress = uploadProgress,
+                    uploadStatusText = uploadStatusText,
+                    isUploading = isUploading,
+                    onInspectMedia = onInspectMedia,
+                    onSaveCloudinarySettings = onSaveCloudinarySettings,
+                    onTestCloudinary = onTestCloudinary,
+                    onPublishPdf = onPublishPdf,
+                    onPublishVideo = onPublishVideo,
+                    onPublishCourse = onPublishCourse
+                )
 
-                        if (contentType == UploadContentType.COURSE) {
-                            OutlinedTextField(
-                                value = instructions,
-                                onValueChange = { instructions = it.take(3500) },
-                                label = { Text(ex.studioInstructionsLabel) },
-                                maxLines = 5,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedTextField(
-                                    value = category,
-                                    onValueChange = { category = it.take(50) },
-                                    label = { Text(ex.studioCategoryLabel) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = durationText,
-                                    onValueChange = { durationText = it.filter { c -> c.isDigit() }.take(3) },
-                                    label = { Text(ex.studioDurationLabel) },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.width(120.dp)
-                                )
-                            }
-                        }
+                SEC_COURSE -> AdminMediaUploadForm(
+                    uploadType = UploadContentType.COURSE,
+                    defaultLanguage = defaultLanguage,
+                    isCloudinaryConfigured = isCloudinaryConfigured,
+                    cloudinarySettings = cloudinarySettings,
+                    isTestingCloudinary = isTestingCloudinary,
+                    uploadProgress = uploadProgress,
+                    uploadStatusText = uploadStatusText,
+                    isUploading = isUploading,
+                    onInspectMedia = onInspectMedia,
+                    onSaveCloudinarySettings = onSaveCloudinarySettings,
+                    onTestCloudinary = onTestCloudinary,
+                    onPublishPdf = onPublishPdf,
+                    onPublishVideo = onPublishVideo,
+                    onPublishCourse = onPublishCourse
+                )
 
-                        when (contentType) {
-                            UploadContentType.PDF -> OutlinedButton(
-                                onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                                enabled = !isUploading,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth().height(48.dp)
-                            ) {
-                                Icon(Icons.Outlined.PictureAsPdf, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(if (mainFileUri != null) ex.studioFileAttached(mainFileName) else ex.studioPickPdfBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            UploadContentType.VIDEO -> OutlinedButton(
-                                onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                                enabled = !isUploading,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth().height(48.dp)
-                            ) {
-                                Icon(Icons.Outlined.VideoLibrary, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(if (mainFileUri != null) ex.studioFileAttached(mainFileName) else ex.studioPickVideoBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            UploadContentType.COURSE -> Unit
-                        }
+                SEC_RECIPE -> AdminRecipesSection(
+                    recipes = allRecipes,
+                    defaultLanguage = defaultLanguage,
+                    isPublishing = isUploading,
+                    onPublishRecipe = onPublishRecipe,
+                    onDeleteRecipe = onDeleteRecipe
+                )
 
-                        if (mainFileSizeBytes > 10L * 1024L * 1024L && contentType != UploadContentType.COURSE) {
-                            val mbStr = "%.1f".format(mainFileSizeBytes / (1024f * 1024f))
-                            Text(
-                                sp.videoSizeWarning(mbStr),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
+                SEC_ARTICLE -> AdminArticlesSection(
+                    articles = allArticles,
+                    allPdfs = allPdfs,
+                    allVideos = allVideos,
+                    allCourses = allCourses,
+                    allRecipes = allRecipes,
+                    isPublishing = isUploading,
+                    onPublishArticle = onPublishArticle,
+                    onDeleteArticle = onDeleteArticle
+                )
 
-                        OutlinedButton(
-                            onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                            enabled = !isUploading,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
-                        ) {
-                            Icon(Icons.Outlined.Image, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (imageUri != null) ex.studioImageAttached else ex.studioPickImageBtn)
-                        }
+                SEC_NEWS -> AdminNewsSection(
+                    newsList = newsList,
+                    isPublishing = isPublishingNews,
+                    onPublishNews = onPublishNews,
+                    onDeleteNews = onDeleteNews
+                )
 
-                        if (validationError != null) {
-                            Text(validationError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        }
-
-                        if (isUploading && uploadProgress != null) {
-                            Text(ex.studioUploading((uploadProgress * 100).toInt()), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                            LinearProgressIndicator(
-                                progress = { uploadProgress.coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
-                                strokeCap = StrokeCap.Round
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                val cleanTitle = title.trim()
-                                val price = (priceText.toIntOrNull() ?: 0).coerceIn(0, 1_000_000)
-                                val cleanPreview = previewText.trim()
-                                when (contentType) {
-                                    UploadContentType.PDF -> {
-                                        val f = mainFileUri
-                                        if (cleanTitle.isBlank() || f == null) validationError = ex.studioFileRequired
-                                        else onPublishPdf(f, imageUri, cleanTitle, description.trim(), cleanPreview, price, targetLanguage, isAdult)
-                                    }
-                                    UploadContentType.VIDEO -> {
-                                        val f = mainFileUri
-                                        if (cleanTitle.isBlank() || f == null) validationError = ex.studioFileRequired
-                                        else onPublishVideo(f, imageUri, cleanTitle, description.trim(), cleanPreview, price, targetLanguage, isAdult)
-                                    }
-                                    UploadContentType.COURSE -> {
-                                        if (cleanTitle.isBlank()) validationError = ex.studioFileRequired
-                                        else {
-                                            val dur = durationText.toIntOrNull()?.coerceIn(1, 300) ?: 10
-                                            onPublishCourse(imageUri, cleanTitle, description.trim().ifBlank { cleanTitle }, cleanPreview, price, instructions.trim(), category.trim(), dur, targetLanguage, isAdult)
-                                        }
-                                    }
-                                }
-                            },
-                            enabled = !isUploading && (contentType == UploadContentType.COURSE || isCloudinaryConfigured),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(52.dp).testTag("admin_publish_button")
-                        ) {
-                            Icon(Icons.Outlined.CloudUpload, null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(ex.studioPublishBtn, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            // ---------- 1. MANAGE PUBLISHED CONTENT ----------
-            1 -> {
-                if (allPdfs.isEmpty() && allVideos.isEmpty() && allCourses.isEmpty()) {
+                SEC_RECEIPTS_BANKS -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     item {
-                        Text(ex.studioAllLangsEmpty, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        AdminBanksManagerCard(
+                            banks = paymentBanks,
+                            onSaveBank = onSaveBank,
+                            onDeleteBank = onDeleteBank
+                        )
                     }
+                    item {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        Text(
+                            "${w.studioPendingTopUpsTitle} (${topUpRequests.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (topUpRequests.isEmpty()) {
+                        item {
+                            Text(
+                                w.studioNoTopUps,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        items(topUpRequests, key = { "adm_top_${it.id}" }) { req ->
+                            AdminReceiptCard(
+                                request = req,
+                                onPreviewReceipt = { previewReceiptBase64 = req.receiptThumbBase64 },
+                                onApprove = { exactAmt -> onApproveTopUp(req, exactAmt) },
+                                onReject = { onRejectTopUp(req) }
+                            )
+                        }
+                    }
+                }
+
+                SEC_SUPPORT -> if (activeSupportThread != null) {
+                    AdminSupportThreadChat(
+                        thread = activeSupportThread,
+                        messages = activeSupportMessages,
+                        onSendReply = { onSendAdminReply(activeSupportThread, it) }
+                    )
                 } else {
-                    items(allPdfs, key = { "adm_pdf_${it.id}" }) { pdf ->
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (supportThreads.isEmpty()) {
+                            item {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Outlined.SupportAgent, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
+                                    Text(sp.adminSupportEmpty, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        } else {
+                            items(supportThreads, key = { "thr_${it.userId}" }) { thread ->
+                                Card(
+                                    onClick = { onSelectSupportThread(thread) },
+                                    shape = RoundedCornerShape(18.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (thread.awaitingAdminReply || thread.hasUnreadForAdmin) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().testTag("admin_thread_${thread.userId}")
+                                ) {
+                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                thread.userName.ifBlank { thread.userEmail.ifBlank { thread.userId.take(10) } },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (thread.awaitingAdminReply || thread.hasUnreadForAdmin) {
+                                                PillBadge(
+                                                    text = sp.adminSupportAwaitingBadge,
+                                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+                                        }
+                                        Text(thread.lastMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SEC_MANAGE -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (totalManagedCount == 0) {
+                        item { Text(LocalExtendedStrings.current.studioAllLangsEmpty, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                    items(allPdfs, key = { "m_pdf_${it.id}" }) { pdf ->
                         AdminManageItemRow(
                             badge = "PDF • ${pdf.language.shortCode}",
                             priceBadge = if (pdf.priceKgs > 0) w.walletPriceBadge(pdf.priceKgs) else w.walletFreeBadge,
                             isAdult = pdf.isAdultContent,
                             title = pdf.title,
+                            subtitle = if (pdf.isPagedMode) "${pdf.pageCount} бет • ${pdf.freePreviewPages} бекер" else "",
                             onDelete = { onDeletePdf(pdf) }
                         )
                     }
-                    items(allVideos, key = { "adm_vid_${it.id}" }) { video ->
+                    items(allVideos, key = { "m_vid_${it.id}" }) { v ->
                         AdminManageItemRow(
-                            badge = "VIDEO • ${video.language.shortCode}",
-                            priceBadge = if (video.priceKgs > 0) w.walletPriceBadge(video.priceKgs) else w.walletFreeBadge,
-                            isAdult = video.isAdultContent,
-                            title = video.title,
-                            onDelete = { onDeleteVideo(video) }
+                            badge = "VIDEO • ${v.language.shortCode}",
+                            priceBadge = if (v.priceKgs > 0) w.walletPriceBadge(v.priceKgs) else w.walletFreeBadge,
+                            isAdult = v.isAdultContent,
+                            title = v.title,
+                            subtitle = if (v.chunkCount > 0) "${v.chunkCount} бөлүк" else "",
+                            onDelete = { onDeleteVideo(v) }
                         )
                     }
-                    items(allCourses, key = { "adm_crs_${it.id}" }) { course ->
+                    items(allCourses, key = { "m_crs_${it.id}" }) { c ->
                         AdminManageItemRow(
-                            badge = "COURSE • ${course.language.shortCode}",
-                            priceBadge = if (course.priceKgs > 0) w.walletPriceBadge(course.priceKgs) else w.walletFreeBadge,
-                            isAdult = course.isAdultContent,
-                            title = course.title,
-                            onDelete = { onDeleteCourse(course) }
+                            badge = "COURSE • ${c.language.shortCode}",
+                            priceBadge = if (c.priceKgs > 0) w.walletPriceBadge(c.priceKgs) else w.walletFreeBadge,
+                            isAdult = c.isAdultContent,
+                            title = c.title,
+                            onDelete = { onDeleteCourse(c) }
                         )
                     }
-                }
-            }
-
-            // ---------- 2. RECEIPTS & PAYMENT REQUISITES ----------
-            2 -> {
-                item {
-                    Text("${w.studioPendingTopUpsTitle} (${topUpRequests.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
-                if (topUpRequests.isEmpty()) {
-                    item {
-                        Text(w.studioNoTopUps, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                } else {
-                    items(topUpRequests, key = { "adm_top_${it.id}" }) { req ->
-                        AdminReceiptCard(
-                            request = req,
-                            onPreviewReceipt = { previewReceiptBase64 = req.receiptThumbBase64 },
-                            onApprove = { onApproveTopUp(req) },
-                            onReject = { onRejectTopUp(req) }
+                    items(allRecipes, key = { "m_rcp_${it.id}" }) { r ->
+                        AdminManageItemRow(
+                            badge = "RECIPE • ${r.language.shortCode}",
+                            priceBadge = if (r.priceKgs > 0) w.walletPriceBadge(r.priceKgs) else w.walletFreeBadge,
+                            isAdult = r.isAdultContent,
+                            title = r.title,
+                            onDelete = { onDeleteRecipe(r) }
                         )
                     }
-                }
-                item {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    Text(w.studioPaymentConfigTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = mbankNumber, onValueChange = { mbankNumber = it.take(40) }, label = { Text(w.studioMbankNumberLabel) }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = mbankName, onValueChange = { mbankName = it.take(80) }, label = { Text(w.studioMbankNameLabel) }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = obankNumber, onValueChange = { obankNumber = it.take(40) }, label = { Text(w.studioObankNumberLabel) }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = obankName, onValueChange = { obankName = it.take(80) }, label = { Text(w.studioObankNameLabel) }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = payNote, onValueChange = { payNote = it.take(400) }, label = { Text(w.studioPaymentNoteLabel) }, maxLines = 2, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-                        Button(
-                            onClick = {
-                                onSavePaymentSettings(
-                                    PaymentSettings(mbankNumber.trim(), mbankName.trim(), obankNumber.trim(), obankName.trim(), payNote.trim())
-                                )
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
-                        ) {
-                            Text(w.studioSaveRequisitesBtn, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            // ---------- 3. SUPPORT CHAT THREADS ----------
-            else -> {
-                if (supportThreads.isEmpty()) {
-                    item {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Outlined.SupportAgent, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
-                            Text(sp.adminSupportEmpty, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                } else {
-                    items(supportThreads, key = { "thr_${it.userId}" }) { thread ->
-                        Card(
-                            onClick = { onSelectSupportThread(thread) },
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(
-                                1.dp,
-                                if (thread.awaitingAdminReply || thread.hasUnreadForAdmin) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                else MaterialTheme.colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier.fillMaxWidth().testTag("admin_thread_${thread.userId}")
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        thread.userName.ifBlank { thread.userEmail.ifBlank { thread.userId.take(10) } },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (thread.awaitingAdminReply || thread.hasUnreadForAdmin) {
-                                        PillBadge(
-                                            text = sp.adminSupportAwaitingBadge,
-                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                    }
-                                }
-                                if (thread.lastTopUpAmountKgs > 0) {
-                                    Text(
-                                        "${thread.lastTopUpBank} • ${thread.lastTopUpAmountKgs} ${w.walletCurrency}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                Text(
-                                    thread.lastMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                    items(allArticles, key = { "m_art_${it.id}" }) { a ->
+                        AdminManageItemRow(
+                            badge = "ARTICLE • ${a.language}",
+                            priceBadge = a.linkedItemTitle.take(18).ifBlank { w.walletFreeBadge },
+                            isAdult = false,
+                            title = a.title,
+                            onDelete = { onDeleteArticle(a) }
+                        )
                     }
                 }
             }
         }
-    }
     }
 
     previewReceiptBase64?.let { b64 ->
@@ -1020,7 +626,7 @@ fun AdminStudioScreen(
                         bitmap = decoded.asImageBitmap(),
                         contentDescription = w.studioReceiptLabel,
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().height(340.dp)
+                        modifier = Modifier.fillMaxWidth().height(360.dp)
                     )
                 }
             },
@@ -1029,6 +635,350 @@ fun AdminStudioScreen(
             }
         )
     }
+}
+
+@Composable
+private fun AdminMediaUploadForm(
+    uploadType: UploadContentType,
+    defaultLanguage: AppLanguage,
+    isCloudinaryConfigured: Boolean,
+    cloudinarySettings: CloudinarySettings,
+    isTestingCloudinary: Boolean,
+    uploadProgress: Float?,
+    uploadStatusText: String?,
+    isUploading: Boolean,
+    onInspectMedia: suspend (Uri) -> Result<SelectedMediaInfo>,
+    onSaveCloudinarySettings: (CloudinarySettings) -> Unit,
+    onTestCloudinary: (CloudinarySettings) -> Unit,
+    onPublishPdf: (Uri, Uri?, String, String, String, Int, Int, AppLanguage, Boolean) -> Unit,
+    onPublishVideo: (Uri, Uri?, String, String, String, Int, AppLanguage, Boolean) -> Unit,
+    onPublishCourse: (Uri?, String, String, String, Int, String, String, Int, AppLanguage, Boolean) -> Unit
+) {
+    val s = LocalAppStrings.current
+    val ex = LocalExtendedStrings.current
+    val w = LocalWalletStrings.current
+    val sp = LocalSupportStrings.current
+    val v2 = LocalV2Strings.current
+    val scope = rememberCoroutineScope()
+
+    var targetLanguage by remember(defaultLanguage) { mutableStateOf(defaultLanguage) }
+    var isAdult by remember { mutableStateOf(false) }
+    var title by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var previewText by remember { mutableStateOf("") }
+    var priceText by remember { mutableStateOf("0") }
+    var freePagesText by remember { mutableStateOf("3") }
+    var instructions by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("") }
+    var durationText by remember { mutableStateOf("10") }
+    var mainFileUri by remember { mutableStateOf<Uri?>(null) }
+    var mainFileName by remember { mutableStateOf("") }
+    var mainFileSizeBytes by remember { mutableStateOf(0L) }
+    var imageUri by remember { mutableStateOf<Uri?>(null) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    var cloudNameInput by remember(cloudinarySettings.cloudName) { mutableStateOf(cloudinarySettings.cloudName) }
+    var presetInput by remember(cloudinarySettings.uploadPreset) { mutableStateOf(cloudinarySettings.uploadPreset) }
+    var showCloudEditor by remember(isCloudinaryConfigured) { mutableStateOf(!isCloudinaryConfigured) }
+
+    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            mainFileUri = uri; validationError = null
+            scope.launch {
+                val info = onInspectMedia(uri).getOrNull()
+                mainFileName = info?.displayName ?: "PDF"
+                mainFileSizeBytes = info?.sizeBytes ?: 0L
+                if (title.isBlank() && info != null) title = info.displayName.removeSuffix(".pdf").take(80)
+            }
+        }
+    }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            mainFileUri = uri; validationError = null
+            scope.launch {
+                val info = onInspectMedia(uri).getOrNull()
+                mainFileName = info?.displayName ?: "Video"
+                mainFileSizeBytes = info?.sizeBytes ?: 0L
+                if (title.isBlank() && info != null) title = info.displayName.take(80)
+            }
+        }
+    }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) imageUri = uri
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (uploadType != UploadContentType.COURSE) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isCloudinaryConfigured) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                        else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isCloudinaryConfigured) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        else MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { showCloudEditor = !showCloudEditor },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    if (isCloudinaryConfigured) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
+                                    contentDescription = null,
+                                    tint = if (isCloudinaryConfigured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                )
+                                Text(
+                                    if (isCloudinaryConfigured) sp.cloudinaryStatusReady else sp.cloudinaryStatusMissing,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            TextButton(onClick = { showCloudEditor = !showCloudEditor }) {
+                                Text(if (showCloudEditor) s.close else ex.profileEditBtn)
+                            }
+                        }
+                        if (showCloudEditor) {
+                            OutlinedTextField(value = cloudNameInput, onValueChange = { cloudNameInput = it.trim().take(64) }, label = { Text(sp.cloudinaryCloudNameLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = presetInput, onValueChange = { presetInput = it.trim().take(128) }, label = { Text(sp.cloudinaryPresetLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onTestCloudinary(CloudinarySettings(cloudNameInput.trim(), presetInput.trim())) },
+                                    enabled = !isTestingCloudinary && cloudNameInput.isNotBlank() && presetInput.isNotBlank(),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    if (isTestingCloudinary) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    else Text(sp.cloudinaryTestBtn)
+                                }
+                                Button(
+                                    onClick = { onSaveCloudinarySettings(CloudinarySettings(cloudNameInput.trim(), presetInput.trim())) },
+                                    enabled = cloudNameInput.isNotBlank() && presetInput.isNotBlank(),
+                                    modifier = Modifier.weight(1f)
+                                ) { Text(sp.cloudinarySaveBtn, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(ex.studioTargetLangLabel, style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppLanguage.entries.forEach { lang ->
+                        FilterChip(selected = targetLanguage == lang, onClick = { targetLanguage = lang }, label = { Text(lang.nativeLabel) })
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = priceText,
+                        onValueChange = { priceText = it.filter(Char::isDigit).take(7) },
+                        label = { Text(w.studioPriceLabel) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (uploadType == UploadContentType.PDF) {
+                        OutlinedTextField(
+                            value = freePagesText,
+                            onValueChange = { freePagesText = it.filter(Char::isDigit).take(3) },
+                            label = { Text(v2.adminFreePreviewPagesLabel) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f).testTag("admin_free_pages_input")
+                        )
+                    }
+                }
+
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(ex.studioAdultSwitch, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(ex.studioAdultSub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = isAdult, onCheckedChange = { isAdult = it })
+                    }
+                }
+
+                OutlinedTextField(value = title, onValueChange = { title = it.take(100); validationError = null }, label = { Text(ex.studioTitleLabel) }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = previewText, onValueChange = { previewText = it.take(500) }, label = { Text(w.studioPreviewLabel) }, maxLines = 2, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = description, onValueChange = { description = it.take(600) }, label = { Text(ex.studioDescLabel) }, maxLines = 3, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+
+                if (uploadType == UploadContentType.COURSE) {
+                    OutlinedTextField(value = instructions, onValueChange = { instructions = it.take(3500) }, label = { Text(ex.studioInstructionsLabel) }, maxLines = 5, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(value = category, onValueChange = { category = it.take(50) }, label = { Text(ex.studioCategoryLabel) }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = durationText, onValueChange = { durationText = it.filter(Char::isDigit).take(3) }, label = { Text(ex.studioDurationLabel) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), modifier = Modifier.width(120.dp))
+                    }
+                }
+
+                when (uploadType) {
+                    UploadContentType.PDF -> OutlinedButton(
+                        onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                        enabled = !isUploading,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                    ) {
+                        Icon(Icons.Outlined.PictureAsPdf, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (mainFileUri != null) ex.studioFileAttached(mainFileName) else ex.studioPickPdfBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    UploadContentType.VIDEO -> {
+                        OutlinedButton(
+                            onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
+                            enabled = !isUploading,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().height(50.dp)
+                        ) {
+                            Icon(Icons.Outlined.VideoLibrary, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (mainFileUri != null) ex.studioFileAttached(mainFileName) else ex.studioPickVideoBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (mainFileSizeBytes > 7L * 1024L * 1024L) {
+                            val mbStr = "%.1f".format(mainFileSizeBytes / (1024f * 1024f))
+                            Text(
+                                "$mbStr MB — чоң видео автоматтык түрдө бөлүктөргө бөлүнүп жүктөлөт.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    else -> Unit
+                }
+
+                OutlinedButton(
+                    onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    enabled = !isUploading,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Icon(Icons.Outlined.Image, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (imageUri != null) ex.studioImageAttached else ex.studioPickImageBtn)
+                }
+
+                if (validationError != null) {
+                    Text(validationError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+
+                if (isUploading) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            uploadStatusText ?: ex.studioUploading(((uploadProgress ?: 0f) * 100).toInt()),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        LinearProgressIndicator(
+                            progress = { (uploadProgress ?: 0f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                            strokeCap = StrokeCap.Round
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        val cleanTitle = title.trim()
+                        val price = (priceText.toIntOrNull() ?: 0).coerceIn(0, 1_000_000)
+                        val freePages = (freePagesText.toIntOrNull() ?: 3).coerceIn(0, 500)
+                        when (uploadType) {
+                            UploadContentType.PDF -> {
+                                val f = mainFileUri
+                                if (cleanTitle.isBlank() || f == null) validationError = ex.studioFileRequired
+                                else onPublishPdf(f, imageUri, cleanTitle, description.trim(), previewText.trim(), price, freePages, targetLanguage, isAdult)
+                            }
+                            UploadContentType.VIDEO -> {
+                                val f = mainFileUri
+                                if (cleanTitle.isBlank() || f == null) validationError = ex.studioFileRequired
+                                else onPublishVideo(f, imageUri, cleanTitle, description.trim(), previewText.trim(), price, targetLanguage, isAdult)
+                            }
+                            UploadContentType.COURSE -> {
+                                if (cleanTitle.isBlank()) validationError = ex.studioFileRequired
+                                else onPublishCourse(imageUri, cleanTitle, description.trim().ifBlank { cleanTitle }, previewText.trim(), price, instructions.trim(), category.trim(), durationText.toIntOrNull()?.coerceIn(1, 300) ?: 10, targetLanguage, isAdult)
+                            }
+                            else -> Unit
+                        }
+                    },
+                    enabled = !isUploading && (uploadType == UploadContentType.COURSE || isCloudinaryConfigured),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp).testTag("admin_publish_button")
+                ) {
+                    Icon(Icons.Outlined.CloudUpload, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(ex.studioPublishBtn, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminSupportThreadChat(
+    thread: SupportThreadItem,
+    messages: List<SupportMessageItem>,
+    onSendReply: (String) -> Unit
+) {
+    val sp = LocalSupportStrings.current
+    var replyDraft by remember(thread.userId) { mutableStateOf("") }
+    val msgListState = rememberLazyListState()
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) runCatching { msgListState.animateScrollToItem(messages.size - 1) }
+    }
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = msgListState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(messages, key = { it.id }) { msg ->
+                SupportMessageBubble(message = msg, isMine = msg.senderRole == SupportMessageRole.ADMIN)
+            }
+        }
+        Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = replyDraft,
+                    onValueChange = { replyDraft = it.take(1000) },
+                    placeholder = { Text(sp.adminSupportReplyHint) },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.weight(1f).testTag("admin_support_reply_input")
+                )
+                FilledIconButton(
+                    onClick = {
+                        val clean = replyDraft.trim()
+                        if (clean.isNotEmpty()) {
+                            onSendReply(clean)
+                            replyDraft = ""
+                        }
+                    },
+                    enabled = replyDraft.trim().isNotEmpty(),
+                    modifier = Modifier.size(48.dp).testTag("admin_support_send_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = sp.supportSendBtn)
+                }
+            }
+        }
     }
 }
 
@@ -1036,11 +986,15 @@ fun AdminStudioScreen(
 private fun AdminReceiptCard(
     request: TopUpRequestItem,
     onPreviewReceipt: () -> Unit,
-    onApprove: () -> Unit,
+    onApprove: (Int) -> Unit,
     onReject: () -> Unit
 ) {
     val w = LocalWalletStrings.current
+    val v2 = LocalV2Strings.current
     val receiptBmp by rememberBase64Bitmap(request.receiptThumbBase64)
+    var exactAmountText by remember(request.id, request.amountKgs) {
+        mutableStateOf(if (request.amountKgs > 0) request.amountKgs.toString() else "")
+    }
     val statusColor = when (request.status) {
         TopUpStatus.PENDING -> MaterialTheme.colorScheme.secondary
         TopUpStatus.APPROVED -> MaterialTheme.colorScheme.primary
@@ -1051,9 +1005,10 @@ private fun AdminReceiptCard(
         TopUpStatus.APPROVED -> w.topUpStatusApproved
         TopUpStatus.REJECTED -> w.topUpStatusRejected
     }
+    val bankBadge = request.bankName.ifBlank { request.bank.label }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth()
@@ -1061,39 +1016,50 @@ private fun AdminReceiptCard(
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PillBadge(text = request.bank.label)
-                    PillBadge(text = "${request.amountKgs} ${w.walletCurrency}", containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
+                    PillBadge(text = bankBadge)
+                    val displayAmt = if (request.approvedAmountKgs > 0) request.approvedAmountKgs else request.amountKgs
+                    if (displayAmt > 0) {
+                        PillBadge(text = "$displayAmt ${w.walletCurrency}", containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
                 }
                 PillBadge(text = statusText, containerColor = statusColor.copy(alpha = 0.14f), contentColor = statusColor)
             }
             Text(request.userName.ifBlank { request.userEmail.ifBlank { request.userId.take(10) } }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            if (request.senderPhone.isNotBlank()) {
-                Text(request.senderPhone, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (request.note.isNotBlank()) {
-                Text(request.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            if (request.senderPhone.isNotBlank()) Text(request.senderPhone, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (request.note.isNotBlank()) Text(request.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
             val decoded = receiptBmp
             if (decoded != null && !decoded.isRecycled) {
                 Image(
                     bitmap = decoded.asImageBitmap(),
                     contentDescription = w.studioReceiptLabel,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onPreviewReceipt)
+                    modifier = Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onPreviewReceipt)
                 )
             }
             if (request.status == TopUpStatus.PENDING) {
+                OutlinedTextField(
+                    value = exactAmountText,
+                    onValueChange = { exactAmountText = it.filter(Char::isDigit).take(7) },
+                    label = { Text(v2.walletAdminExactAmountLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("admin_exact_amount_${request.id}")
+                )
+                val parsedAmt = exactAmountText.toIntOrNull() ?: 0
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = onReject,
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).height(46.dp)
+                        modifier = Modifier.weight(1f).height(48.dp)
                     ) { Text(w.studioRejectBtn, maxLines = 1) }
                     Button(
-                        onClick = onApprove,
+                        onClick = { onApprove(parsedAmt) },
+                        enabled = parsedAmt > 0,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).height(46.dp)
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("admin_approve_btn_${request.id}")
                     ) {
                         Icon(Icons.Outlined.Check, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -1111,6 +1077,7 @@ private fun AdminManageItemRow(
     priceBadge: String,
     isAdult: Boolean,
     title: String,
+    subtitle: String = "",
     onDelete: () -> Unit
 ) {
     Surface(
@@ -1130,6 +1097,7 @@ private fun AdminManageItemRow(
                     if (isAdult) PillBadge(text = "18+", containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White)
                 }
                 Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle.isNotBlank()) Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onDelete) {
                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)

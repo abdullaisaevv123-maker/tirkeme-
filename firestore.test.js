@@ -468,5 +468,203 @@ test('Only verified admin can publish, update, and delete news; signed-in users 
 
   await assertSucceeds(admin.doc('news/n1').update({ isPinned: false }));
   await assertSucceeds(admin.doc('news/n1').delete());
+
+  // News with valid Cloudinary coverImageUrl
+  await assertSucceeds(admin.doc('news/n2').set({
+    ...validNews,
+    coverImageUrl: 'https://res.cloudinary.com/demo-cloud/raw/upload/v1/mashyguu_news/cover.jpg',
+  }));
 });
+
+test('V2: paged PDFs & pages, chunked videos + likes/comments', async () => {
+  const admin = testEnv.authenticatedContext('admin_uid', {
+    email: 'abdullaisaevv123@gmail.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+  const u1 = testEnv.authenticatedContext('u1', { email: 'u1@example.com', email_verified: true })
+    .firestore({ databaseId: DATABASE_ID });
+  const u2 = testEnv.authenticatedContext('u2', { email: 'u2@example.com', email_verified: true })
+    .firestore({ databaseId: DATABASE_ID });
+
+  // Paged PDF mode (secureUrl == '', freePreviewPages == 3)
+  await assertSucceeds(admin.doc('sharedPdfs/paged_1').set({
+    title: 'Сүрөттүү китеп',
+    priceKgs: 250,
+    freePreviewPages: 3,
+    isPagedMode: true,
+    secureUrl: '',
+    publicId: 'paged_paged_1',
+    pageCount: 10,
+    fileSizeBytes: 5000000,
+    language: 'KY',
+    isAdultContent: false,
+    uploadedByUid: 'admin_uid',
+    createdAt: pastDate(),
+  }));
+  await assertFails(u1.doc('sharedPdfs/paged_1/pages/p_0').set({
+    index: 0,
+    imageUrl: 'https://res.cloudinary.com/demo-cloud/raw/upload/v1/mashyguu_book_pages/p0.jpg',
+  }));
+  await assertSucceeds(admin.doc('sharedPdfs/paged_1/pages/p_0').set({
+    index: 0,
+    imageUrl: 'https://res.cloudinary.com/demo-cloud/raw/upload/v1/mashyguu_book_pages/p0.jpg',
+  }));
+  await assertSucceeds(u1.doc('sharedPdfs/paged_1/pages/p_0').get());
+
+  // Chunked Video + chunks + likes + comments
+  await assertSucceeds(admin.doc('sharedVideos/chunk_v1').set({
+    title: 'Узун сабак',
+    priceKgs: 0,
+    videoUrl: '',
+    videoPublicId: 'chunked_chunk_v1',
+    chunkCount: 3,
+    fileSizeBytes: 20000000,
+    durationSec: 180,
+    language: 'KY',
+    isAdultContent: false,
+    uploadedByUid: 'admin_uid',
+    createdAt: pastDate(),
+  }));
+  await assertSucceeds(admin.doc('sharedVideos/chunk_v1/chunks/c_0').set({
+    index: 0,
+    chunkUrl: 'https://res.cloudinary.com/demo-cloud/raw/upload/v1/mashyguu_video_chunks/p0.bin',
+  }));
+  await assertSucceeds(u1.doc('sharedVideos/chunk_v1/chunks/c_0').get());
+
+  // Likes (only own uid)
+  await assertFails(u1.doc('sharedVideos/chunk_v1/likes/u2').set({ userId: 'u2', createdAt: pastDate() }));
+  await assertSucceeds(u1.doc('sharedVideos/chunk_v1/likes/u1').set({ userId: 'u1', createdAt: pastDate() }));
+  await assertSucceeds(u2.collection('sharedVideos/chunk_v1/likes').get());
+  await assertFails(u2.doc('sharedVideos/chunk_v1/likes/u1').delete());
+  await assertSucceeds(u1.doc('sharedVideos/chunk_v1/likes/u1').delete());
+
+  // Comments (create own, only author/admin deletes)
+  await assertSucceeds(u1.doc('sharedVideos/chunk_v1/comments/cm_1').set({
+    authorUid: 'u1',
+    authorName: 'Айбек',
+    text: 'Мыкты сабак экен!',
+    createdAt: pastDate(),
+  }));
+  await assertFails(u2.doc('sharedVideos/chunk_v1/comments/cm_1').delete());
+  await assertSucceeds(u1.doc('sharedVideos/chunk_v1/comments/cm_1').delete());
+  await assertSucceeds(u2.doc('sharedVideos/chunk_v1/comments/cm_2').set({
+    authorUid: 'u2',
+    authorName: 'Нурбек',
+    text: 'Рахмат!',
+    createdAt: pastDate(),
+  }));
+  await assertSucceeds(admin.doc('sharedVideos/chunk_v1/comments/cm_2').delete());
+});
+
+test('V2: recipes + atomic purchase, articles, paymentBanks, and dynamic topUpRequests', async () => {
+  const admin = testEnv.authenticatedContext('admin_uid', {
+    email: 'abdullaisaevv123@gmail.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+  const buyer = testEnv.authenticatedContext('buyer_uid', {
+    email: 'buyer@example.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+
+  // Recipe admin write, buyer read & purchase
+  await assertFails(buyer.doc('recipes/rc_1').set({
+    title: 'Энергия бал',
+    summary: 'Кыскача',
+    prepMinutes: 15,
+    priceKgs: 150,
+    language: 'KY',
+    isAdultContent: false,
+    uploadedByUid: 'buyer_uid',
+    createdAt: pastDate(),
+  }));
+  await assertSucceeds(admin.doc('recipes/rc_1').set({
+    title: 'Энергия бал',
+    summary: 'Кыскача',
+    ingredients: 'Бал, жаңгак',
+    instructions: 'Аралаштырыңыз',
+    prepMinutes: 15,
+    priceKgs: 150,
+    language: 'KY',
+    isAdultContent: false,
+    uploadedByUid: 'admin_uid',
+    createdAt: pastDate(),
+  }));
+  await assertSucceeds(buyer.doc('recipes/rc_1').get());
+
+  // Article linked to recipe
+  await assertSucceeds(admin.doc('articles/ar_1').set({
+    title: 'Пайдалуу кеңеш',
+    subtitle: 'Толук маалымат',
+    body: 'Макала тексти...',
+    linkedType: 'RECIPE',
+    linkedItemId: 'rc_1',
+    linkedItemTitle: 'Энергия бал',
+    language: 'ALL',
+    isPinned: true,
+    authorUid: 'admin_uid',
+    createdAt: pastDate(),
+  }));
+  await assertSucceeds(buyer.collection('articles').get());
+
+  // Dynamic payment bank with QR
+  await assertFails(buyer.doc('paymentBanks/bk_1').set({
+    name: 'MBank',
+    sortOrder: 0,
+    updatedAt: pastDate(),
+  }));
+  await assertSucceeds(admin.doc('paymentBanks/bk_1').set({
+    name: 'Optima Bank',
+    accountNumber: '+996700111222',
+    recipientName: 'А. Исаев',
+    qrImageUrl: 'https://res.cloudinary.com/demo-cloud/raw/upload/v1/mashyguu_qrs/qr.jpg',
+    sortOrder: 0,
+    updatedAt: pastDate(),
+  }));
+  await assertSucceeds(buyer.collection('paymentBanks').get());
+
+  // Dynamic top-up with amountKgs == 0 & admin approval setting exact approvedAmountKgs
+  await assertSucceeds(buyer.doc('users/buyer_uid/wallet/account').set({
+    userId: 'buyer_uid',
+    balanceKgs: 0,
+    updatedAt: pastDate(),
+  }));
+  await assertSucceeds(buyer.doc('topUpRequests/req_dyn').set({
+    userId: 'buyer_uid',
+    bank: 'CUSTOM',
+    bankId: 'bk_1',
+    bankName: 'Optima Bank',
+    amountKgs: 0,
+    status: 'PENDING',
+    createdAt: pastDate(),
+  }));
+  const batch = admin.batch();
+  batch.update(admin.doc('topUpRequests/req_dyn'), {
+    status: 'APPROVED',
+    approvedAmountKgs: 300,
+    processedAt: pastDate(),
+  });
+  batch.update(admin.doc('users/buyer_uid/wallet/account'), {
+    balanceKgs: 300,
+    updatedAt: pastDate(),
+  });
+  await assertSucceeds(batch.commit());
+
+  // Buyer purchases recipe atomically (300 - 150 = 150)
+  const rBuy = buyer.batch();
+  rBuy.update(buyer.doc('users/buyer_uid/wallet/account'), {
+    balanceKgs: 150,
+    lastPurchaseId: 'recipe_rc_1',
+    updatedAt: pastDate(),
+  });
+  rBuy.set(buyer.doc('users/buyer_uid/purchases/recipe_rc_1'), {
+    userId: 'buyer_uid',
+    itemType: 'RECIPE',
+    itemId: 'rc_1',
+    title: 'Энергия бал',
+    priceKgs: 150,
+    purchasedAt: pastDate(),
+  });
+  await assertSucceeds(rBuy.commit());
+});
+
 

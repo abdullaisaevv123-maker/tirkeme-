@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,7 +31,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.HourglassTop
@@ -39,7 +40,6 @@ import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -60,6 +60,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -68,27 +69,37 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.LocalAppStrings
 import com.example.data.LocalSupportStrings
+import com.example.data.LocalV2Strings
 import com.example.data.LocalWalletStrings
+import com.example.data.PaymentBankItem
 import com.example.data.PaymentSettings
 import com.example.data.PaywallTarget
-import com.example.data.TopUpBank
 import com.example.data.TopUpRequestItem
 import com.example.data.TopUpStatus
 import com.example.ui.screens.rememberBase64Bitmap
 
+/**
+ * Upgraded V2 WalletTopUpSheet:
+ * - Dynamic bank selector from Admin-managed `paymentBanks`
+ * - Large crisp QR code image for selected bank + copyable account number
+ * - Exact message under QR: "Ушуга акча которсоңуз, балансыңызды колдоо кызматы толуктап коёт."
+ * - Optional/flexible transfer amount + required receipt screenshot upload
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WalletTopUpSheet(
     balanceKgs: Long,
+    paymentBanks: List<PaymentBankItem>,
     paymentSettings: PaymentSettings,
     myRequests: List<TopUpRequestItem>,
     isSubmitting: Boolean,
-    onSubmitRequest: (
-        bank: TopUpBank,
+    onSubmitDynamicRequest: (
+        bankItem: PaymentBankItem?,
         amountKgs: Int,
         senderPhone: String,
         receiptUri: Uri?,
@@ -100,15 +111,19 @@ fun WalletTopUpSheet(
     val s = LocalAppStrings.current
     val w = LocalWalletStrings.current
     val sp = LocalSupportStrings.current
+    val v2 = LocalV2Strings.current
     val context = LocalContext.current
     val hasPendingRequest = remember(myRequests) { myRequests.any { it.status == TopUpStatus.PENDING } }
 
-    var selectedBank by remember { mutableStateOf(TopUpBank.MBANK) }
-    var amountText by remember { mutableStateOf("250") }
+    var selectedBankId by remember(paymentBanks) {
+        mutableStateOf(paymentBanks.firstOrNull()?.id.orEmpty())
+    }
+    val selectedBank = paymentBanks.find { it.id == selectedBankId } ?: paymentBanks.firstOrNull()
+
+    var amountText by remember { mutableStateOf("") }
     var senderPhone by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var receiptUri by remember { mutableStateOf<Uri?>(null) }
-    var validationError by remember { mutableStateOf<String?>(null) }
 
     val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) receiptUri = uri
@@ -141,40 +156,28 @@ fun WalletTopUpSheet(
                 }
             }
 
-            // Wallet Balance Banner
+            // Balance Banner
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text(
-                            w.walletBalanceLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                        )
-                        Text(
-                            "$balanceKgs ${w.walletCurrency}",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                        Text(w.walletBalanceLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f))
+                        Text("$balanceKgs ${w.walletCurrency}", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(46.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null)
+                            Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
                         }
                     }
                 }
@@ -183,39 +186,17 @@ fun WalletTopUpSheet(
             if (hasPendingRequest) {
                 Surface(
                     shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.82f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                Icons.Outlined.HourglassTop,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            Text(
-                                sp.receiptSentBannerTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Outlined.HourglassTop, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                            Text(sp.receiptSentBannerTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
-                        Text(
-                            sp.receiptSentBannerBody,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
+                        Text(sp.receiptSentBannerBody, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                         OutlinedButton(
-                            onClick = {
-                                onDismiss()
-                                onOpenSupport()
-                            },
+                            onClick = { onDismiss(); onOpenSupport() },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth().height(46.dp)
                         ) {
@@ -227,185 +208,164 @@ fun WalletTopUpSheet(
                 }
             }
 
-            // Bank selector chips (MBank / O!Bank)
-            Text(w.topUpSelectBank, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TopUpBank.entries.forEach { bank ->
-                    FilterChip(
-                        selected = selectedBank == bank,
-                        onClick = { selectedBank = bank },
-                        label = { Text(bank.label, fontWeight = FontWeight.Bold) },
-                        modifier = Modifier.testTag("topup_bank_${bank.name.lowercase()}")
+            // Dynamic Bank Selector
+            if (paymentBanks.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        v2.walletNoBanksTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
                     )
                 }
-            }
-
-            // Requisites card for selected bank
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                val number = if (selectedBank == TopUpBank.MBANK) paymentSettings.mbankNumber else paymentSettings.obankNumber
-                val holder = if (selectedBank == TopUpBank.MBANK) paymentSettings.mbankName else paymentSettings.obankName
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "${w.topUpRequisitesTitle} • ${selectedBank.label}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (number.isBlank()) {
-                        Text(
-                            w.topUpRequisitesEmpty,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                Text(v2.walletChooseBank, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(paymentBanks, key = { it.id }) { bank ->
+                        FilterChip(
+                            selected = selectedBank?.id == bank.id,
+                            onClick = { selectedBankId = bank.id },
+                            label = { Text(bank.name, fontWeight = FontWeight.Bold) }
                         )
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                    }
+                }
+
+                selectedBank?.let { bank ->
+                    val qrBmp by rememberBase64Bitmap(bank.qrThumbBase64)
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(number, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-                                if (holder.isNotBlank()) {
-                                    Text(holder, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                bank.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            val decodedQr = qrBmp
+                            if (decodedQr != null && !decodedQr.isRecycled) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color.White,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Image(
+                                        bitmap = decodedQr.asImageBitmap(),
+                                        contentDescription = "${bank.name} QR",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .size(210.dp)
+                                            .padding(10.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                    )
                                 }
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText(selectedBank.label, number))
-                                    Toast.makeText(context, w.topUpCopiedToast, Toast.LENGTH_SHORT).show()
-                                },
-                                shape = RoundedCornerShape(12.dp)
+                            if (bank.accountNumber.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(bank.accountNumber, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        if (bank.recipientName.isNotBlank()) {
+                                            Text(bank.recipientName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    IconButton(onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("bank_account", bank.accountNumber))
+                                        Toast.makeText(context, w.topUpCopiedToast, Toast.LENGTH_SHORT).show()
+                                    }) {
+                                        Icon(Icons.Outlined.ContentCopy, contentDescription = w.topUpCopyBtn)
+                                    }
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Outlined.ContentCopy, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(w.topUpCopyBtn)
+                                Text(
+                                    text = v2.walletQrSupportHint,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(12.dp)
+                                )
                             }
                         }
                     }
-                    if (paymentSettings.note.isNotBlank()) {
-                        Text(
-                            paymentSettings.note,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
             }
 
-            // Amount input + quick preset chips
-            OutlinedTextField(
-                value = amountText,
-                onValueChange = { raw ->
-                    amountText = raw.filter { it.isDigit() }.take(7)
-                    validationError = null
-                },
-                label = { Text(w.topUpAmountLabel) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("topup_amount_input")
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(100, 250, 500, 1000).forEach { preset ->
-                    FilterChip(
-                        selected = amountText == preset.toString(),
-                        onClick = { amountText = preset.toString(); validationError = null },
-                        label = { Text("$preset") }
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = senderPhone,
-                onValueChange = { senderPhone = it.take(40) },
-                label = { Text(w.topUpSenderPhoneLabel) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it.take(300) },
-                label = { Text(w.topUpNoteLabel) },
-                maxLines = 2,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            // Zero-permission receipt screenshot picker
-            OutlinedButton(
-                onClick = { receiptPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                enabled = !isSubmitting,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                Icon(Icons.Outlined.Image, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (receiptUri != null) w.topUpReceiptAttached else w.topUpAttachReceiptBtn)
-            }
-
-            Text(
-                w.topUpManualHint,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            if (validationError != null) {
-                Text(
-                    validationError.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+            if (!hasPendingRequest) {
+                HorizontalDivider()
+                Text(v2.walletUploadReceiptTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it.filter(Char::isDigit).take(6) },
+                    label = { Text(v2.walletOptionalAmountHint) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
-            }
-
-            Button(
-                onClick = {
-                    val amount = amountText.toIntOrNull() ?: 0
-                    if (hasPendingRequest) {
-                        validationError = sp.receiptPendingBlockedToast
-                    } else if (amount < 10 || amount > 1_000_000) {
-                        validationError = w.topUpInvalidAmount
-                    } else {
-                        onSubmitRequest(selectedBank, amount, senderPhone.trim(), receiptUri, note.trim())
-                    }
-                },
-                enabled = !isSubmitting && !hasPendingRequest,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("topup_submit_button")
-            ) {
-                if (isSubmitting) {
-                    CircularProgressIndicator(
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
+                OutlinedTextField(
+                    value = senderPhone,
+                    onValueChange = { senderPhone = it.take(40) },
+                    label = { Text(w.topUpSenderPhoneLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(
+                    onClick = { receiptPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("topup_pick_receipt_btn")
+                ) {
+                    Icon(Icons.Outlined.Image, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
-                } else {
-                    Icon(Icons.Outlined.ReceiptLong, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
+                    Text(if (receiptUri != null) w.topUpReceiptAttached else w.topUpAttachReceiptBtn, fontWeight = FontWeight.Bold)
                 }
-                Text(w.topUpSubmitBtn, fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = {
+                        onSubmitDynamicRequest(
+                            selectedBank,
+                            amountText.toIntOrNull() ?: 0,
+                            senderPhone.trim(),
+                            receiptUri,
+                            note.trim()
+                        )
+                    },
+                    enabled = !isSubmitting && receiptUri != null && selectedBank != null,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp).testTag("topup_submit_btn")
+                ) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.ReceiptLong, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(v2.walletSendReceiptBtn, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
 
-            // Recent Top-Up History
+            // Recent requests list
             if (myRequests.isNotEmpty()) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                HorizontalDivider()
                 Text(w.topUpHistoryTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                myRequests.take(8).forEach { req ->
+                myRequests.take(5).forEach { req ->
                     val statusColor = when (req.status) {
                         TopUpStatus.PENDING -> MaterialTheme.colorScheme.secondary
                         TopUpStatus.APPROVED -> MaterialTheme.colorScheme.primary
@@ -416,27 +376,23 @@ fun WalletTopUpSheet(
                         TopUpStatus.APPROVED -> w.topUpStatusApproved
                         TopUpStatus.REJECTED -> w.topUpStatusRejected
                     }
+                    val shownAmount = if (req.approvedAmountKgs > 0) req.approvedAmountKgs else req.amountKgs
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column {
                                 Text(
-                                    "${req.bank.label} • ${req.amountKgs} ${w.walletCurrency}",
+                                    "${req.bankName.ifBlank { req.bank.label }} • ${if (shownAmount > 0) "$shownAmount ${w.walletCurrency}" else "—"}",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
-                                if (req.senderPhone.isNotBlank()) {
-                                    Text(req.senderPhone, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
                             }
                             PillBadge(
                                 text = statusText,
@@ -492,148 +448,47 @@ fun PurchasePaywallSheet(
                     Icon(Icons.Outlined.Close, contentDescription = s.close)
                 }
             }
-
-            // Cover Preview Banner with Lock Overlay
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(176.dp)
-            ) {
+            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().height(170.dp)) {
                 Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))) {
                     val decoded = bmp
                     if (decoded != null && !decoded.isRecycled) {
-                        Image(
-                            bitmap = decoded.asImageBitmap(),
-                            contentDescription = target.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        Image(bitmap = decoded.asImageBitmap(), contentDescription = target.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     }
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.Black.copy(alpha = 0.2f), Color.Black.copy(alpha = 0.78f))
-                                )
-                            )
+                        modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.2f), Color.Black.copy(alpha = 0.8f))))
                     )
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PillBadge(text = target.language.shortCode, containerColor = Color(0xFF5AD1B8), contentColor = Color(0xFF042B24))
-                        PillBadge(text = w.walletPriceBadge(target.priceKgs), containerColor = Color.Black.copy(alpha = 0.65f), contentColor = Color.White)
-                        if (target.isAdultContent) {
-                            PillBadge(text = "18+", containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White)
-                        }
+                    Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(target.title, style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        PillBadge(text = "${target.priceKgs} ${w.walletCurrency}", containerColor = Color(0xFFD4AF37), contentColor = Color(0xFF1A1405))
                     }
-                    Text(
-                        target.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Color.White,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(16.dp)
-                    )
                 }
             }
-
-            // Enticing incomplete teaser/preview box
             if (target.previewText.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            w.paywallPreviewLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            target.previewText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                Text(target.previewText, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(w.walletBalanceLabel, style = MaterialTheme.typography.bodyMedium)
+                    Text("$balanceKgs ${w.walletCurrency}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = if (canAfford) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                 }
             }
-
-            Text(
-                w.paywallBody(target.priceKgs),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            // Current Balance pill card
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (canAfford) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(
-                            if (canAfford) Icons.Outlined.CheckCircle else Icons.Outlined.AccountBalanceWallet,
-                            contentDescription = null,
-                            tint = if (canAfford) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                        )
-                        Text(
-                            w.paywallBalanceLine(balanceKgs),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
             if (canAfford) {
                 Button(
                     onClick = onBuy,
                     enabled = !isPurchasing,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("paywall_buy_button")
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp).testTag("paywall_buy_button")
                 ) {
-                    if (isPurchasing) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(w.paywallBuyBtn(target.priceKgs), fontWeight = FontWeight.Bold)
+                    if (isPurchasing) CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                    else Text(w.paywallBuyBtn(target.priceKgs), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
             } else {
-                Text(
-                    w.paywallInsufficientTitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
                 Button(
                     onClick = onOpenTopUp,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("paywall_topup_button")
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp).testTag("paywall_topup_button")
                 ) {
-                    Icon(Icons.Outlined.AccountBalanceWallet, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(w.paywallGoTopUpBtn, fontWeight = FontWeight.Bold)
+                    Text(w.walletTopUpBtn, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
             }
         }

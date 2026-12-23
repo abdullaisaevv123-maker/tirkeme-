@@ -20,153 +20,90 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.FitnessCenter
-import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material.icons.outlined.PlayCircleOutline
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
-import androidx.compose.material.icons.outlined.Campaign
-import com.example.data.AppTab
-import com.example.data.LocalAppStrings
+import com.example.data.ArticleItem
 import com.example.data.LocalExtendedStrings
 import com.example.data.LocalNewsStrings
+import com.example.data.LocalV2Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.NewsItem
-import com.example.data.ProgramContent
-import com.example.data.PurchaseItem
-import com.example.data.SharedCourseItem
-import com.example.data.SharedPdfItem
-import com.example.data.SharedVideoItem
-import com.example.data.UploadContentType
 import com.example.ui.MainUiState
 import com.example.ui.components.PillBadge
-import com.example.ui.components.SectionHeader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/**
+ * Clean flagship V2 HomeScreen:
+ * 1. Larger "Салам, {Имя}!" + Wallet balance chip
+ * 2. Tasteful artistic Lion & Woman botanical garden hero card with congratulatory headline
+ * 3. Golden "Эркектин кулагына күмүш сырга" quote card
+ * 4. Optional News banner if new announcement exists
+ * 5. Admin-published Articles ("Макалалар") feed with direct links to Books/Videos/Courses/Recipes
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     uiState: MainUiState,
     userDisplayName: String,
-    isAdmin: Boolean,
     balanceKgs: Long,
-    purchasedIds: Set<String>,
-    visiblePdfs: List<SharedPdfItem>,
-    visibleVideos: List<SharedVideoItem>,
-    visibleCourses: List<SharedCourseItem>,
+    articles: List<ArticleItem>,
     latestNews: NewsItem? = null,
     hasUnreadNews: Boolean = false,
-    onSelectTab: (AppTab) -> Unit,
     onOpenWallet: () -> Unit,
-    onOpenNews: () -> Unit = {},
-    onStartFullSession: () -> Unit,
-    onOpenBreathing: () -> Unit,
-    onOpenSharedPdf: (SharedPdfItem) -> Unit,
-    onOpenVideoItem: (SharedVideoItem) -> Unit,
-    onOpenVideoTab: () -> Unit,
-    onOpenAdminStudio: () -> Unit,
-    onOpenCourse: (SharedCourseItem) -> Unit,
+    onOpenNews: () -> Unit,
+    onOpenArticleTarget: (linkedType: String, linkedItemId: String) -> Unit,
     contentPadding: PaddingValues
 ) {
-    val s = LocalAppStrings.current
     val ex = LocalExtendedStrings.current
     val w = LocalWalletStrings.current
     val ns = LocalNewsStrings.current
-    val completedCount = uiState.completedDayKeys.size
-    val totalDays = ProgramContent.TOTAL_SCHEDULED_DAYS
-    val overallProgress = (completedCount.toFloat() / totalDays.toFloat()).coerceIn(0f, 1f)
+    val v2 = LocalV2Strings.current
     val greetingName = uiState.prefs.displayName.ifBlank { userDisplayName.ifBlank { ex.homeDefaultName } }
-    val teaserItems = remember(visiblePdfs, visibleVideos, visibleCourses) {
-        buildList<HomeTeaserEntry> {
-            visiblePdfs.filter { it.previewText.isNotBlank() || it.priceKgs > 0 }.take(3).forEach {
-                add(
-                    HomeTeaserEntry(
-                        key = "t_pdf_${it.id}",
-                        type = UploadContentType.PDF,
-                        itemId = it.id,
-                        title = it.title,
-                        preview = it.previewText.ifBlank { it.description },
-                        priceKgs = it.priceKgs,
-                        isAdult = it.isAdultContent,
-                        thumbBase64 = it.coverThumbBase64,
-                        onClick = { onOpenSharedPdf(it) }
-                    )
-                )
-            }
-            visibleVideos.filter { it.previewText.isNotBlank() || it.priceKgs > 0 }.take(3).forEach {
-                add(
-                    HomeTeaserEntry(
-                        key = "t_vid_${it.id}",
-                        type = UploadContentType.VIDEO,
-                        itemId = it.id,
-                        title = it.title,
-                        preview = it.previewText.ifBlank { it.description },
-                        priceKgs = it.priceKgs,
-                        isAdult = it.isAdultContent,
-                        thumbBase64 = it.coverThumbBase64,
-                        onClick = { onOpenVideoItem(it) }
-                    )
-                )
-            }
-            visibleCourses.filter { it.previewText.isNotBlank() || it.priceKgs > 0 }.take(3).forEach {
-                add(
-                    HomeTeaserEntry(
-                        key = "t_crs_${it.id}",
-                        type = UploadContentType.COURSE,
-                        itemId = it.id,
-                        title = it.title,
-                        preview = it.previewText.ifBlank { it.summary },
-                        priceKgs = it.priceKgs,
-                        isAdult = it.isAdultContent,
-                        thumbBase64 = it.imageThumbBase64,
-                        onClick = { onOpenCourse(it) }
-                    )
-                )
-            }
-        }
-    }
+
+    var activeArticle by remember { mutableStateOf<ArticleItem?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -175,210 +112,72 @@ fun HomeScreen(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 12.dp,
-            bottom = contentPadding.calculateBottomPadding() + 28.dp
+            top = contentPadding.calculateTopPadding() + 14.dp,
+            bottom = contentPadding.calculateBottomPadding() + 104.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Greeting Header + Language / Age pills
+        // 1. Larger Greeting + Wallet chip
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = ex.homeGreeting(greetingName.substringBefore(" ")),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (uiState.prefs.locationSummary.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Outlined.LocationOn,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                uiState.prefs.locationSummary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = s.appSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier
-                            .clickable(onClick = onOpenWallet)
-                            .testTag("home_wallet_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                Icons.Outlined.AccountBalanceWallet,
-                                contentDescription = w.walletTitle,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                "$balanceKgs ${w.walletCurrency}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    PillBadge(
-                        text = uiState.prefs.language.shortCode,
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (isAdmin) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clickable(onClick = onOpenAdminStudio)
-                                .testTag("home_admin_badge_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Outlined.AdminPanelSettings,
-                                    contentDescription = ex.homeAdminStudioTitle,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Featured Announcement / News Banner
-        item {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = if (hasUnreadNews) MaterialTheme.colorScheme.secondaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(
-                    1.dp,
-                    if (hasUnreadNews) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
-                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenNews)
-                    .testTag("home_news_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Text(
+                    text = v2.homeGreeting(greetingName),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 10.dp)
+                )
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .clickable(onClick = onOpenWallet)
+                        .testTag("home_wallet_chip")
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (hasUnreadNews) MaterialTheme.colorScheme.secondary
-                        else MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(44.dp)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.Campaign,
-                                contentDescription = ns.cardTitle,
-                                tint = if (hasUnreadNews) MaterialTheme.colorScheme.onSecondary
-                                else MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            PillBadge(
-                                text = ns.homeBannerLabel,
-                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                contentColor = MaterialTheme.colorScheme.primary
-                            )
-                            if (hasUnreadNews) {
-                                PillBadge(
-                                    text = ns.badgeNew,
-                                    containerColor = MaterialTheme.colorScheme.error,
-                                    contentColor = MaterialTheme.colorScheme.onError
-                                )
-                            }
-                        }
+                        Icon(
+                            Icons.Outlined.AccountBalanceWallet,
+                            contentDescription = w.walletTitle,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Text(
-                            text = latestNews?.title?.takeIf { it.isNotBlank() } ?: ns.cardTitle,
+                            text = "$balanceKgs ${w.walletCurrency}",
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = latestNews?.let { it.summary.ifBlank { it.body } } ?: ns.cardSub,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1
                         )
                     }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
-                        contentDescription = ns.homeSeeAllBtn,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
             }
         }
 
-        // Distinctive Editorial Hero Banner
+        // 2. Flagship Lion & Woman Botanical Garden Hero Card
         item {
             Card(
                 shape = RoundedCornerShape(28.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(236.dp)
+                        .height(260.dp)
                 ) {
                     Image(
-                        painter = painterResource(id = R.drawable.img_home_studio_hero_1797951427097),
-                        contentDescription = null,
+                        painter = painterResource(id = R.drawable.img_lion_garden_hero_1798036544997),
+                        contentDescription = v2.homeHeroHeadline,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -386,751 +185,362 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
-                                Brush.horizontalGradient(
+                                Brush.verticalGradient(
                                     colors = listOf(
-                                        Color(0xFF0A2421).copy(alpha = 0.90f),
-                                        Color(0xFF0E3D36).copy(alpha = 0.68f),
-                                        Color(0xFF0E3D36).copy(alpha = 0.14f)
+                                        Color.Transparent,
+                                        Color(0xFF0A2421).copy(alpha = 0.35f),
+                                        Color(0xFF0A2421).copy(alpha = 0.90f)
                                     )
                                 )
                             )
                     )
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(22.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
+                            .align(Alignment.BottomStart)
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column {
-                            PillBadge(
-                                text = ex.homeHeroEyebrow,
-                                containerColor = Color.White.copy(alpha = 0.18f),
-                                contentColor = Color.White
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = ex.homeHeroTitle,
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = ex.homeHeroBody,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.88f),
-                                maxLines = 3
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = onStartFullSession,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF5AD1B8),
-                                    contentColor = Color(0xFF042B24)
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .height(46.dp)
-                                    .testTag("home_hero_start_button")
+                        PillBadge(
+                            text = "МАШЫГУУ",
+                            containerColor = Color(0xFFD4AF37).copy(alpha = 0.92f),
+                            contentColor = Color(0xFF1A1405)
+                        )
+                        Text(
+                            text = v2.homeHeroHeadline,
+                            style = MaterialTheme.typography.titleLarge.copy(lineHeight = 26.sp),
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Silver Earring Golden Wisdom Quote Card
+        item {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                border = BorderStroke(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.FormatQuote,
+                            contentDescription = null,
+                            tint = Color(0xFFB38A12),
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            text = v2.homeQuoteLabel.uppercase(),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF8C6B08),
+                            letterSpacing = 0.6.sp
+                        )
+                    }
+                    Text(
+                        text = v2.homeQuoteText,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            lineHeight = 24.sp,
+                            fontStyle = FontStyle.Italic
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        text = v2.homeQuoteSubtext,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // 4. Compact News strip (when new announcement exists)
+        if (latestNews != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (hasUnreadNews) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenNews)
+                        .testTag("home_news_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.Campaign,
+                            contentDescription = ns.cardTitle,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(s.start, fontWeight = FontWeight.Bold)
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color.White.copy(alpha = 0.18f),
-                                contentColor = Color.White,
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                                modifier = Modifier
-                                    .height(46.dp)
-                                    .clickable(onClick = onOpenBreathing)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Outlined.Timer, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("4-7-8", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    text = latestNews.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (hasUnreadNews) {
+                                    PillBadge(
+                                        text = ns.badgeNew,
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError
+                                    )
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        // Under-18 Safety Filter Notice
-        if (!uiState.prefs.isAdult && uiState.prefs.age > 0) {
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         Icon(
-                            Icons.Outlined.Shield,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
+                            Icons.AutoMirrored.Outlined.ArrowForward,
+                            contentDescription = ns.homeSeeAllBtn,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            ex.homeMinorFilterBanner,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
                     }
                 }
             }
         }
 
-        // Primary Admin Content Studio Card (ONLY shown to admin account)
-        if (isAdmin) {
+        // 5. Articles ("Макалалар") Header
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 4.dp)
+            ) {
+                Icon(
+                    Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = v2.homeArticlesTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+
+        if (articles.isEmpty()) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = v2.homeArticlesEmpty,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
+            }
+        } else {
+            items(articles, key = { it.id }) { article ->
+                val bmp by rememberBase64Bitmap(article.coverThumbBase64)
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (article.isPinned) Color(0xFFD4AF37).copy(alpha = 0.6f)
+                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onOpenAdminStudio)
-                        .testTag("home_admin_studio_card")
+                        .clickable { activeArticle = article }
+                        .testTag("home_article_${article.id}")
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Outlined.CloudUpload, contentDescription = null)
-                            }
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                ex.homeAdminStudioTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                    Column {
+                        val decoded = bmp
+                        if (decoded != null && !decoded.isRecycled) {
+                            Image(
+                                bitmap = decoded.asImageBitmap(),
+                                contentDescription = article.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(175.dp)
                             )
+                        }
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (article.isPinned || article.linkedType.isNotBlank()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (article.isPinned) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color(0xFFD4AF37).copy(alpha = 0.2f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Outlined.PushPin,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF8C6B08),
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    ns.badgePinned,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFF8C6B08),
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (article.linkedType.isNotBlank()) {
+                                        PillBadge(
+                                            text = linkedLabel(article.linkedType, v2),
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                            }
                             Text(
-                                ex.homeAdminStudioSubtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = article.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Icon(
-                            Icons.AutoMirrored.Outlined.ArrowForward,
-                            contentDescription = ex.homeAdminStudioButton,
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3 Quick Hub Tiles: Books | Videos | Training
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                QuickPortalTile(
-                    icon = Icons.AutoMirrored.Outlined.MenuBook,
-                    title = ex.homeQuickLibrary,
-                    badge = ex.homeQuickBooksCount(visiblePdfs.size),
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    onClick = { onSelectTab(AppTab.BOOK) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("home_tile_book")
-                )
-                QuickPortalTile(
-                    icon = Icons.Outlined.PlayCircleOutline,
-                    title = ex.homeQuickVideos,
-                    badge = ex.homeQuickVideosCount(visibleVideos.size),
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.78f),
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    onClick = { onSelectTab(AppTab.VIDEO) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("home_tile_video")
-                )
-                QuickPortalTile(
-                    icon = Icons.Outlined.FitnessCenter,
-                    title = ex.homeQuickTraining,
-                    badge = ex.homeQuickCoursesCount(visibleCourses.size),
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    onClick = { onSelectTab(AppTab.TRAINING) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("home_tile_training")
-                )
-            }
-        }
-
-        // Compact 5-Week Progress Pulse
-        item {
-            Card(
-                onClick = { onSelectTab(AppTab.TRAINING) },
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            s.progress5Weeks,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        PillBadge(text = "$completedCount / $totalDays • ${(overallProgress * 100).toInt()}%")
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    LinearProgressIndicator(
-                        progress = { overallProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(999.dp)),
-                        strokeCap = StrokeCap.Round
-                    )
-                }
-            }
-        }
-
-        // Enticing Teaser / Incomplete Preview Feed (paid & featured PDFs, Videos, Courses)
-        if (teaserItems.isNotEmpty()) {
-            item {
-                SectionHeader(
-                    title = w.teaserSectionTitle,
-                    subtitle = w.teaserSectionSub
-                )
-            }
-            items(teaserItems, key = { it.key }) { teaser ->
-                val isUnlocked = isAdmin || teaser.priceKgs == 0 ||
-                    purchasedIds.contains(PurchaseItem.keyFor(teaser.type, teaser.itemId))
-                HomeTeaserCard(entry = teaser, isUnlocked = isUnlocked)
-            }
-        }
-
-        // Latest PDF Books Carousel (language- & age-filtered)
-        if (visiblePdfs.isNotEmpty()) {
-            item {
-                SectionHeader(
-                    title = ex.homeLatestBooksTitle,
-                    trailingText = ex.homeSeeAll,
-                    onTrailingClick = { onSelectTab(AppTab.BOOK) }
-                )
-            }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(visiblePdfs.take(8), key = { it.id }) { pdf ->
-                        val locked = !isAdmin && pdf.priceKgs > 0 &&
-                            !purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.PDF, pdf.id))
-                        HomeMiniPdfCard(pdf = pdf, isLocked = locked, onClick = { onOpenSharedPdf(pdf) })
-                    }
-                }
-            }
-        }
-
-        // Latest Shorts Videos Carousel (language- & age-filtered)
-        if (visibleVideos.isNotEmpty()) {
-            item {
-                SectionHeader(
-                    title = ex.homeLatestVideosTitle,
-                    trailingText = ex.homeSeeAll,
-                    onTrailingClick = onOpenVideoTab
-                )
-            }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(visibleVideos.take(8), key = { it.id }) { video ->
-                        val locked = !isAdmin && video.priceKgs > 0 &&
-                            !purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.VIDEO, video.id))
-                        HomeMiniVideoCard(video = video, isLocked = locked, onClick = { onOpenVideoItem(video) })
-                    }
-                }
-            }
-        }
-
-        // Latest Custom Courses Carousel (language- & age-filtered)
-        if (visibleCourses.isNotEmpty()) {
-            item {
-                SectionHeader(
-                    title = ex.homeLatestCoursesTitle,
-                    trailingText = ex.homeSeeAll,
-                    onTrailingClick = { onSelectTab(AppTab.TRAINING) }
-                )
-            }
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(visibleCourses.take(8), key = { it.id }) { course ->
-                        val locked = !isAdmin && course.priceKgs > 0 &&
-                            !purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.COURSE, course.id))
-                        HomeMiniCourseCard(course = course, isLocked = locked, onClick = { onOpenCourse(course) })
-                    }
-                }
-            }
-        }
-
-        // Daily Insight / Rule Card
-        item {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                            Text(
+                                text = article.subtitle.ifBlank { article.body },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            ex.homeDailyTipLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            ex.homeDailyTipText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
             }
         }
     }
-}
 
-private data class HomeTeaserEntry(
-    val key: String,
-    val type: UploadContentType,
-    val itemId: String,
-    val title: String,
-    val preview: String,
-    val priceKgs: Int,
-    val isAdult: Boolean,
-    val thumbBase64: String,
-    val onClick: () -> Unit
-)
-
-@Composable
-private fun HomeTeaserCard(
-    entry: HomeTeaserEntry,
-    isUnlocked: Boolean
-) {
-    val w = LocalWalletStrings.current
-    val bmp by rememberBase64Bitmap(entry.thumbBase64)
-    Card(
-        onClick = entry.onClick,
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, if (isUnlocked) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("home_teaser_${entry.key}")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top
+    activeArticle?.let { article ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val bmp by rememberBase64Bitmap(article.coverThumbBase64)
+        ModalBottomSheet(
+            onDismissRequest = { activeArticle = null },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .size(width = 80.dp, height = 96.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 val decoded = bmp
                 if (decoded != null && !decoded.isRecycled) {
                     Image(
                         bitmap = decoded.asImageBitmap(),
-                        contentDescription = entry.title,
+                        contentDescription = article.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        when (entry.type) {
-                            UploadContentType.PDF -> Icons.Outlined.PictureAsPdf
-                            UploadContentType.VIDEO -> Icons.Outlined.PlayCircleOutline
-                            UploadContentType.COURSE -> Icons.Outlined.FitnessCenter
-                        },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(28.dp)
+                            .fillMaxWidth()
+                            .height(210.dp)
+                            .clip(RoundedCornerShape(20.dp))
                     )
-                }
-                if (!isUnlocked) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.32f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.Lock, null, tint = Color.White, modifier = Modifier.size(22.dp))
-                    }
-                }
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PillBadge(
-                        text = "${w.teaserPreviewTag} • ${entry.type.name}",
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (entry.isAdult) {
-                        PillBadge(text = "18+", containerColor = MaterialTheme.colorScheme.error, contentColor = Color.White)
-                    }
                 }
                 Text(
-                    entry.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    text = article.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold
                 )
-                if (entry.preview.isNotBlank()) {
+                if (article.subtitle.isNotBlank()) {
                     Text(
-                        entry.preview,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        text = article.subtitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
-                PillBadge(
-                    text = if (isUnlocked) w.teaserReadMoreBtn else w.teaserUnlockBtn(entry.priceKgs),
-                    containerColor = if (isUnlocked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary,
-                    contentColor = if (isUnlocked) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickPortalTile(
-    icon: ImageVector,
-    title: String,
-    badge: String,
-    containerColor: Color,
-    contentColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = containerColor,
-        contentColor = contentColor,
-        modifier = modifier.clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
-            Column {
                 Text(
-                    title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = article.body,
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp)
                 )
-                Text(
-                    badge,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = contentColor.copy(alpha = 0.78f),
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeMiniPdfCard(
-    pdf: SharedPdfItem,
-    isLocked: Boolean,
-    onClick: () -> Unit
-) {
-    val w = LocalWalletStrings.current
-    val bmp by rememberBase64Bitmap(pdf.coverThumbBase64)
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.width(148.dp)
-    ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(110.dp)
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
-            ) {
-                val decoded = bmp
-                if (decoded != null && !decoded.isRecycled) {
-                    Image(
-                        bitmap = decoded.asImageBitmap(),
-                        contentDescription = pdf.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        Icons.Outlined.PictureAsPdf,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                if (article.linkedType.isNotBlank() && article.linkedItemId.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            val type = article.linkedType
+                            val id = article.linkedItemId
+                            activeArticle = null
+                            onOpenArticleTarget(type, id)
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                         modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(34.dp)
-                    )
-                }
-                if (pdf.priceKgs > 0) {
-                    PillBadge(
-                        text = if (isLocked) w.walletPriceBadge(pdf.priceKgs) else w.walletUnlockedBadge,
-                        containerColor = if (isLocked) MaterialTheme.colorScheme.primary else Color(0xFF1B5E20),
-                        contentColor = Color.White,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(6.dp)
-                    )
-                }
-                if (pdf.isAdultContent) {
-                    PillBadge(
-                        text = "18+",
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = Color.White,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                    )
-                }
-            }
-            Column(modifier = Modifier.padding(10.dp)) {
-                Text(
-                    pdf.title,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeMiniVideoCard(
-    video: SharedVideoItem,
-    isLocked: Boolean,
-    onClick: () -> Unit
-) {
-    val w = LocalWalletStrings.current
-    val bmp by rememberBase64Bitmap(video.coverThumbBase64)
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier
-            .width(126.dp)
-            .height(180.dp)
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            val decoded = bmp
-            if (decoded != null && !decoded.isRecycled) {
-                Image(
-                    bitmap = decoded.asImageBitmap(),
-                    contentDescription = video.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Image(
-                    painter = painterResource(id = R.drawable.img_shorts_backdrop_1797951410986),
-                    contentDescription = video.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f))
+                            .fillMaxWidth()
+                            .height(52.dp)
+                    ) {
+                        Text(
+                            text = article.linkedItemTitle.takeIf { it.isNotBlank() }
+                                ?.let { "${linkedLabel(article.linkedType, v2)}: $it" }
+                                ?: linkedLabel(article.linkedType, v2),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    )
-            )
-            Icon(
-                if (isLocked) Icons.Outlined.Lock else Icons.Filled.PlayArrow,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(32.dp)
-            )
-            if (video.priceKgs > 0) {
-                PillBadge(
-                    text = if (isLocked) w.walletPriceBadge(video.priceKgs) else w.walletUnlockedBadge,
-                    containerColor = if (isLocked) MaterialTheme.colorScheme.primary else Color(0xFF1B5E20),
-                    contentColor = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                )
-            }
-            if (video.isAdultContent) {
-                PillBadge(
-                    text = "18+",
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                )
-            }
-            Text(
-                video.title,
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(10.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun HomeMiniCourseCard(
-    course: SharedCourseItem,
-    isLocked: Boolean,
-    onClick: () -> Unit
-) {
-    val bmp by rememberBase64Bitmap(course.imageThumbBase64)
-    val ex = LocalExtendedStrings.current
-    val w = LocalWalletStrings.current
-    Card(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.width(184.dp)
-    ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(102.dp)
-                    .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f))
-            ) {
-                val decoded = bmp
-                if (decoded != null && !decoded.isRecycled) {
-                    Image(
-                        bitmap = decoded.asImageBitmap(),
-                        contentDescription = course.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        Icons.Outlined.FitnessCenter,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(32.dp)
-                    )
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
                 }
-                PillBadge(
-                    text = ex.courseMinutesBadge(course.durationMinutes),
-                    containerColor = Color.Black.copy(alpha = 0.65f),
-                    contentColor = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp)
-                )
-                if (course.priceKgs > 0) {
-                    PillBadge(
-                        text = if (isLocked) w.walletPriceBadge(course.priceKgs) else w.walletUnlockedBadge,
-                        containerColor = if (isLocked) MaterialTheme.colorScheme.primary else Color(0xFF1B5E20),
-                        contentColor = Color.White,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                    )
-                }
-            }
-            Column(modifier = Modifier.padding(10.dp)) {
-                Text(
-                    course.title,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         }
     }
 }
 
+private fun linkedLabel(type: String, v2: com.example.data.V2Strings): String = when (type) {
+    "PDF" -> v2.articleOpenLinkedBook
+    "VIDEO" -> v2.articleOpenLinkedVideo
+    "COURSE" -> v2.articleOpenLinkedCourse
+    "RECIPE" -> v2.articleOpenLinkedRecipe
+    else -> ""
+}
+
 @Composable
-fun rememberBase64Bitmap(base64: String) = produceState<Bitmap?>(initialValue = null, key1 = base64) {
-    value = if (base64.isNotBlank()) {
-        withContext(Dispatchers.Default) {
+fun rememberBase64Bitmap(base64: String): State<Bitmap?> =
+    produceState<Bitmap?>(initialValue = null, base64) {
+        if (base64.isBlank()) {
+            value = null
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
             runCatching {
                 val bytes = Base64.decode(base64, Base64.DEFAULT)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             }.getOrNull()
         }
-    } else null
-}
+    }

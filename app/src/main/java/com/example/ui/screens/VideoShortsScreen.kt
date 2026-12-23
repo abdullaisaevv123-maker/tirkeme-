@@ -26,11 +26,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
@@ -70,29 +73,41 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
+import com.example.data.LocalV2Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.PurchaseItem
 import com.example.data.SharedVideoItem
 import com.example.data.UploadContentType
+import com.example.data.VideoCommentItem
 import com.example.ui.components.PillBadge
+import com.example.ui.components.VideoCommentsSheet
 import java.io.File
 
 @Composable
 fun VideoShortsScreen(
     videos: List<SharedVideoItem>,
+    currentUserId: String = "",
     isAdmin: Boolean,
     isAdult: Boolean,
     purchasedIds: Set<String>,
+    videoLikesMap: Map<String, Set<String>> = emptyMap(),
+    activeComments: List<VideoCommentItem> = emptyList(),
     ensureVideoCached: suspend (SharedVideoItem, (Float) -> Unit) -> Result<File>,
     isVideoCached: (String) -> Boolean,
     onLockedVideoClick: (SharedVideoItem) -> Unit,
     onOpenAdminUpload: () -> Unit,
     onDeleteVideo: (SharedVideoItem) -> Unit,
+    onObserveVideoSocial: (String) -> Unit = {},
+    onToggleLike: (videoId: String, currentlyLiked: Boolean) -> Unit = { _, _ -> },
+    onAddComment: (videoId: String, text: String) -> Unit = { _, _ -> },
+    onDeleteComment: (videoId: String, comment: VideoCommentItem) -> Unit = { _, _ -> },
     contentPadding: PaddingValues
 ) {
     val s = LocalAppStrings.current
     val ex = LocalExtendedStrings.current
+    val v2 = LocalV2Strings.current
     var pendingDelete by remember { mutableStateOf<SharedVideoItem?>(null) }
+    var commentsVideo by remember { mutableStateOf<SharedVideoItem?>(null) }
     var isMuted by remember { mutableStateOf(false) }
 
     Box(
@@ -175,18 +190,30 @@ fun VideoShortsScreen(
                 val isActive = pagerState.currentPage == page
                 val isLocked = !isAdmin && video.priceKgs > 0 &&
                     !purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.VIDEO, video.id))
+                val likeSet = videoLikesMap[video.id].orEmpty()
+                val isLiked = currentUserId.isNotBlank() && likeSet.contains(currentUserId)
+                LaunchedEffect(video.id, isActive) {
+                    if (isActive) onObserveVideoSocial(video.id)
+                }
                 ShortVideoPage(
                     video = video,
                     isActive = isActive,
                     isLocked = isLocked,
                     isMuted = isMuted,
                     isAdmin = isAdmin,
+                    isLiked = isLiked,
+                    likeCount = likeSet.size,
                     isCachedInitially = isVideoCached(video.id),
                     ensureVideoCached = ensureVideoCached,
                     onUnlockClick = { onLockedVideoClick(video) },
                     onToggleMute = { isMuted = !isMuted },
+                    onToggleLike = { onToggleLike(video.id, isLiked) },
+                    onOpenComments = {
+                        onObserveVideoSocial(video.id)
+                        commentsVideo = video
+                    },
                     onDeleteRequest = { pendingDelete = video },
-                    bottomOverlayPadding = contentPadding.calculateBottomPadding()
+                    bottomOverlayPadding = contentPadding.calculateBottomPadding() + 72.dp
                 )
             }
         }
@@ -244,6 +271,16 @@ fun VideoShortsScreen(
             }
         )
     }
+    commentsVideo?.let { targetVideo ->
+        VideoCommentsSheet(
+            comments = activeComments,
+            currentUserId = currentUserId,
+            isAdmin = isAdmin,
+            onSendComment = { txt -> onAddComment(targetVideo.id, txt) },
+            onDeleteComment = { cm -> onDeleteComment(targetVideo.id, cm) },
+            onDismiss = { commentsVideo = null }
+        )
+    }
 }
 
 @Composable
@@ -253,10 +290,14 @@ private fun ShortVideoPage(
     isLocked: Boolean,
     isMuted: Boolean,
     isAdmin: Boolean,
+    isLiked: Boolean,
+    likeCount: Int,
     isCachedInitially: Boolean,
     ensureVideoCached: suspend (SharedVideoItem, (Float) -> Unit) -> Result<File>,
     onUnlockClick: () -> Unit,
     onToggleMute: () -> Unit,
+    onToggleLike: () -> Unit,
+    onOpenComments: () -> Unit,
     onDeleteRequest: () -> Unit,
     bottomOverlayPadding: androidx.compose.ui.unit.Dp
 ) {
@@ -489,14 +530,48 @@ private fun ShortVideoPage(
             }
         }
 
-        // Right-side Shorts action rail
+        // Right-side Shorts action rail (Like, Comment, Mute, Play/Pause, Admin delete)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = bottomOverlayPadding + 32.dp),
+                .padding(end = 12.dp, bottom = bottomOverlayPadding + 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.48f)
+                ) {
+                    IconButton(onClick = onToggleLike, modifier = Modifier.testTag("video_like_btn")) {
+                        Icon(
+                            if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = LocalV2Strings.current.videoLikeLabel,
+                            tint = if (isLiked) Color(0xFFFF4D6D) else Color.White
+                        )
+                    }
+                }
+                if (likeCount > 0) {
+                    Text(
+                        likeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.48f)
+            ) {
+                IconButton(onClick = onOpenComments, modifier = Modifier.testTag("video_comment_btn")) {
+                    Icon(
+                        Icons.Outlined.ChatBubbleOutline,
+                        contentDescription = LocalV2Strings.current.videoCommentsTitle,
+                        tint = Color.White
+                    )
+                }
+            }
             Surface(
                 shape = CircleShape,
                 color = Color.Black.copy(alpha = 0.45f)

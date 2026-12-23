@@ -23,6 +23,7 @@ import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
 import com.example.data.LocalNewsStrings
 import com.example.data.LocalSupportStrings
+import com.example.data.LocalV2Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.PreferencesRepository
 import com.example.data.UserPrefs
@@ -30,6 +31,7 @@ import com.example.data.extendedStringsFor
 import com.example.data.newsStringsFor
 import com.example.data.stringsFor
 import com.example.data.supportStringsFor
+import com.example.data.v2StringsFor
 import com.example.data.walletStringsFor
 import com.example.ui.AppViewModel
 import com.example.ui.MashyguuApp
@@ -80,7 +82,8 @@ class MainActivity : ComponentActivity() {
                         LocalExtendedStrings provides extendedStringsFor(localPrefs.language),
                         LocalWalletStrings provides walletStringsFor(localPrefs.language),
                         LocalSupportStrings provides supportStringsFor(localPrefs.language),
-                        LocalNewsStrings provides newsStringsFor(localPrefs.language)
+                        LocalNewsStrings provides newsStringsFor(localPrefs.language),
+                        LocalV2Strings provides v2StringsFor(localPrefs.language)
                     ) {
                         AuthScreen(
                             selectedLanguage = localPrefs.language,
@@ -110,7 +113,8 @@ class MainActivity : ComponentActivity() {
                             LocalExtendedStrings provides extendedStringsFor(uiState.prefs.language),
                             LocalWalletStrings provides walletStringsFor(uiState.prefs.language),
                             LocalSupportStrings provides supportStringsFor(uiState.prefs.language),
-                            LocalNewsStrings provides newsStringsFor(uiState.prefs.language)
+                            LocalNewsStrings provides newsStringsFor(uiState.prefs.language),
+                            LocalV2Strings provides v2StringsFor(uiState.prefs.language)
                         ) {
                             MashyguuApp(
                                 viewModel = vm,

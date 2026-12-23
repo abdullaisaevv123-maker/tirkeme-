@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +19,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -56,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
+import com.example.data.LocalV2Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.PurchaseItem
 import com.example.data.SharedCourseItem
@@ -64,10 +72,9 @@ import com.example.ui.MainUiState
 import com.example.ui.components.PillBadge
 
 /**
- * Merged Training Hub combining:
- * 0 = Exercises (core 4 exercises + 4-7-8 breathing + timer)
- * 1 = Courses (admin-uploaded photo exercises/courses filtered by language & age)
- * 2 = Schedule (5-week workout plan + measurement journal)
+ * Clean, beginner-friendly Training Hub:
+ * - Prominent #1 card: "Мүчөнү чоңойтуу көнүгүүсү" (opens full 5-week plan, steps, timer, breathing & measurements inside!)
+ * - Clean visual list of Admin-uploaded courses below.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,372 +92,297 @@ fun TrainingScreen(
     onToggleDay: (weekNumber: Int, dayIndex: Int) -> Unit,
     onAddMeasurement: (lengthCm: Float, girthCm: Float, note: String) -> Unit,
     onDeleteMeasurement: (String) -> Unit,
-    onOpenAdminUpload: () -> Unit,
     onDeleteCourse: (SharedCourseItem) -> Unit,
     contentPadding: PaddingValues
 ) {
     val s = LocalAppStrings.current
     val ex = LocalExtendedStrings.current
-    var selectedSegment by remember { mutableIntStateOf(0) } // 0=Exercises, 1=Courses, 2=Schedule+Journal
-    var detailCourse by remember(initialSelectedCourse) { mutableStateOf(initialSelectedCourse) }
-    var coursePendingDelete by remember { mutableStateOf<SharedCourseItem?>(null) }
+    val v2 = LocalV2Strings.current
+    val w = LocalWalletStrings.current
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        // Header + Segment Switcher
+    var isMainProgramOpen by remember { mutableStateOf(false) }
+    var programSubTab by remember { mutableIntStateOf(0) } // 0 = Steps/Timer, 1 = 5-week plan & journal
+    var detailCourse by remember(initialSelectedCourse) { mutableStateOf(initialSelectedCourse) }
+    var pendingDelete by remember { mutableStateOf<SharedCourseItem?>(null) }
+
+    if (isMainProgramOpen) {
+        BackHandler { isMainProgramOpen = false }
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = contentPadding.calculateTopPadding() + 12.dp,
-                    bottom = 8.dp
-                )
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = 8.dp,
+                        end = 16.dp,
+                        top = contentPadding.calculateTopPadding() + 8.dp,
+                        bottom = 6.dp
+                    ),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        ex.trainingTitle,
-                        style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        ex.trainingSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                IconButton(onClick = { isMainProgramOpen = false }) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.back)
                 }
-                if (isAdmin) {
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = onOpenAdminUpload,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .height(44.dp)
-                            .testTag("training_admin_upload_button")
-                    ) {
-                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(s.addBtn, maxLines = 1)
-                    }
-                }
+                Text(
+                    text = v2.trainingMainCardTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
             }
-            Spacer(Modifier.height(12.dp))
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                val labels = listOf(ex.trainingSegExercises, ex.trainingSegCourses, ex.trainingSegSchedule)
-                labels.forEachIndexed { idx, label ->
-                    SegmentedButton(
-                        selected = selectedSegment == idx,
-                        onClick = { selectedSegment = idx },
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = labels.size),
-                        modifier = Modifier.testTag("training_seg_$idx")
-                    ) {
-                        Text(label, maxLines = 1)
-                    }
-                }
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                SegmentedButton(
+                    selected = programSubTab == 0,
+                    onClick = { programSubTab = 0 },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2)
+                ) { Text(ex.trainingSegExercises) }
+                SegmentedButton(
+                    selected = programSubTab == 1,
+                    onClick = { programSubTab = 1 },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2)
+                ) { Text(ex.trainingSegSchedule) }
             }
-        }
-
-        // Active sub-view content
-        Box(modifier = Modifier.weight(1f)) {
-            when (selectedSegment) {
-                0 -> ExercisesScreen(
+            if (programSubTab == 0) {
+                ExercisesScreen(
                     language = uiState.prefs.language,
                     onStartStepTimer = onStartStepTimer,
                     onStartFullSession = onStartFullSession,
                     onOpenBreathing = onOpenBreathing,
-                    contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding())
-                )
-
-                1 -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 8.dp,
-                        bottom = contentPadding.calculateBottomPadding() + 24.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (visibleCourses.isEmpty()) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(28.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.FitnessCenter,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                                        modifier = Modifier.size(44.dp)
-                                    )
-                                    Spacer(Modifier.height(10.dp))
-                                    Text(ex.coursesEmptyTitle, style = MaterialTheme.typography.titleMedium)
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        ex.coursesEmptySub,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        items(visibleCourses, key = { it.id }) { course ->
-                            val isLocked = !isAdmin && course.priceKgs > 0 &&
-                                !purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.COURSE, course.id))
-                            SharedCourseCard(
-                                course = course,
-                                isLocked = isLocked,
-                                canDelete = isAdmin,
-                                onOpen = {
-                                    if (isLocked) onLockedCourseClick(course)
-                                    else detailCourse = course
-                                },
-                                onDeleteRequest = { coursePendingDelete = course }
-                            )
-                        }
-                    }
-                }
-
-                else -> ScheduleScreen(
+                        top = 0.dp,
+                        bottom = contentPadding.calculateBottomPadding() + 84.dp
+                    )
+                )
+            } else {
+                ScheduleScreen(
                     uiState = uiState,
                     onToggleDay = onToggleDay,
                     onStartFullSession = onStartFullSession,
                     onAddMeasurement = onAddMeasurement,
                     onDeleteMeasurement = onDeleteMeasurement,
-                    contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding())
+                    contentPadding = PaddingValues(
+                        top = 0.dp,
+                        bottom = contentPadding.calculateBottomPadding() + 84.dp
+                    )
                 )
+            }
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = contentPadding.calculateTopPadding() + 12.dp,
+            bottom = contentPadding.calculateBottomPadding() + 104.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Text(
+                text = ex.tabTraining,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+
+        // #1 Hero Card: "Мүчөнү чоңойтуу көнүгүүсү" (all 5-week plan, timers, breathing & journal inside!)
+        item {
+            Card(
+                shape = RoundedCornerShape(28.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { isMainProgramOpen = true }
+                    .testTag("training_main_program_card")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(Color(0xFF0E3D36), Color(0xFF176054), Color(0xFF0A2A25))
+                            )
+                        )
+                        .padding(22.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFFD4AF37).copy(alpha = 0.22f),
+                            modifier = Modifier.size(54.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Outlined.FitnessCenter,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFFD54F),
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = v2.trainingMainCardTitle,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = v2.trainingMainCardSub,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                        Button(
+                            onClick = { isMainProgramOpen = true },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFD4AF37),
+                                contentColor = Color(0xFF1A1405)
+                            ),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(v2.trainingMainCardCta, fontWeight = FontWeight.ExtraBold)
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Admin-uploaded courses section
+        if (visibleCourses.isNotEmpty()) {
+            item {
+                Text(
+                    text = v2.trainingCoursesTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+            items(visibleCourses, key = { it.id }) { course ->
+                val unlocked = isAdmin || course.priceKgs == 0 ||
+                    purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.COURSE, course.id))
+                val bmp by rememberBase64Bitmap(course.imageThumbBase64)
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            if (unlocked) detailCourse = course
+                            else onLockedCourseClick(course)
+                        }
+                ) {
+                    Column {
+                        val decoded = bmp
+                        if (decoded != null && !decoded.isRecycled) {
+                            Image(
+                                bitmap = decoded.asImageBitmap(),
+                                contentDescription = course.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().height(165.dp)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    PillBadge(text = "${course.durationMinutes} мүн")
+                                    if (!unlocked) {
+                                        PillBadge(
+                                            text = "${course.priceKgs} ${w.walletCurrency}",
+                                            containerColor = MaterialTheme.colorScheme.error,
+                                            contentColor = Color.White
+                                        )
+                                    }
+                                }
+                                Text(
+                                    course.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (course.summary.isNotBlank()) {
+                                    Text(
+                                        course.summary,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (!unlocked) {
+                                Icon(Icons.Outlined.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                            } else if (isAdmin) {
+                                IconButton(onClick = { pendingDelete = course }) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = s.delete, tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
     detailCourse?.let { course ->
-        val bmp by rememberBase64Bitmap(course.imageThumbBase64)
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = {
                 detailCourse = null
                 onClearInitialCourse()
             },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val decoded = bmp
-                if (decoded != null && !decoded.isRecycled) {
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp)
-                    ) {
-                        Image(
-                            bitmap = decoded.asImageBitmap(),
-                            contentDescription = course.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillBadge(text = ex.courseMinutesBadge(course.durationMinutes))
-                    if (course.category.isNotBlank()) {
-                        PillBadge(
-                            text = course.category,
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (course.isAdultContent) {
-                        PillBadge(
-                            text = "18+",
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = Color.White
-                        )
-                    }
-                }
-                Text(course.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text(course.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (course.instructions.isNotBlank()) {
-                    Text(
-                        ex.courseInstructionsTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            course.instructions,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(14.dp)
-                        )
-                    }
-                }
-                Button(
-                    onClick = {
-                        detailCourse = null
-                        onClearInitialCourse()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    Text(s.close)
-                }
+                Text(course.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+                if (course.summary.isNotBlank()) Text(course.summary, style = MaterialTheme.typography.bodyLarge)
+                if (course.instructions.isNotBlank()) Text(course.instructions, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
 
-    coursePendingDelete?.let { course ->
+    pendingDelete?.let { c ->
         AlertDialog(
-            onDismissRequest = { coursePendingDelete = null },
-            title = { Text(ex.courseDeleteTitle) },
-            text = { Text(ex.courseDeleteBody(course.title)) },
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(s.delete) },
+            text = { Text(c.title) },
             confirmButton = {
-                Button(
-                    onClick = {
-                        onDeleteCourse(course)
-                        coursePendingDelete = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text(s.delete)
-                }
+                TextButton(onClick = {
+                    onDeleteCourse(c)
+                    pendingDelete = null
+                }) { Text(s.delete, color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(onClick = { coursePendingDelete = null }) { Text(s.cancel) }
+                TextButton(onClick = { pendingDelete = null }) { Text(s.cancel) }
             }
         )
-    }
-}
-
-@Composable
-private fun SharedCourseCard(
-    course: SharedCourseItem,
-    isLocked: Boolean,
-    canDelete: Boolean,
-    onOpen: () -> Unit,
-    onDeleteRequest: () -> Unit
-) {
-    val ex = LocalExtendedStrings.current
-    val s = LocalAppStrings.current
-    val w = LocalWalletStrings.current
-    val bmp by rememberBase64Bitmap(course.imageThumbBase64)
-
-    Card(
-        onClick = onOpen,
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("shared_course_card_${course.id}")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                modifier = Modifier.size(68.dp)
-            ) {
-                val decoded = bmp
-                if (decoded != null && !decoded.isRecycled) {
-                    Image(
-                        bitmap = decoded.asImageBitmap(),
-                        contentDescription = course.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Outlined.FitnessCenter,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (course.priceKgs > 0) {
-                        PillBadge(
-                            text = if (isLocked) w.walletPriceBadge(course.priceKgs) else w.walletUnlockedBadge,
-                            containerColor = if (isLocked) MaterialTheme.colorScheme.primary else Color(0xFF1B5E20),
-                            contentColor = Color.White
-                        )
-                    } else {
-                        PillBadge(text = ex.courseMinutesBadge(course.durationMinutes))
-                    }
-                    PillBadge(
-                        text = course.language.shortCode,
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (course.isAdultContent) {
-                        PillBadge(
-                            text = "18+",
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = Color.White
-                        )
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    course.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    course.summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (canDelete) {
-                IconButton(onClick = onDeleteRequest) {
-                    Icon(
-                        Icons.Outlined.DeleteOutline,
-                        contentDescription = s.delete,
-                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
-                    )
-                }
-            } else {
-                Spacer(Modifier.width(8.dp))
-            }
-        }
     }
 }

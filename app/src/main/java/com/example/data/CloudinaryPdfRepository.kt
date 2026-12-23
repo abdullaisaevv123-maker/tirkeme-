@@ -3,7 +3,11 @@ package com.example.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.Base64
 import com.example.BuildConfig
@@ -434,6 +438,180 @@ class CloudinaryPdfRepository(
         }
     }
 
+    /**
+     * Option 1: Renders EVERY page of a local PDF into crisp compressed JPEGs (~80–150 KB each)
+     * and uploads each page individually to Cloudinary `raw/upload`.
+     * Completely bypasses Cloudinary's 10 MB per-file limit, even for huge illustrated books!
+     */
+    suspend fun renderAndUploadPdfPages(
+        pdfFile: File,
+        folder: String = "mashyguu_book_pages",
+        targetWidthPx: Int = 1080,
+        jpegQuality: Int = 78,
+        onPageProgress: (current: Int, total: Int) -> Unit = { _, _ -> }
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!isConfigured) throw CloudinaryConfigurationException("CLOUDINARY_NOT_CONFIGURED")
+            val ctx = context ?: throw IllegalStateException("Context required")
+            val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            val urls = mutableListOf<String>()
+            val tempDir = File(ctx.cacheDir, "pdf_pages_up_${System.currentTimeMillis()}").apply { mkdirs() }
+            try {
+                PdfRenderer(pfd).use { renderer ->
+                    val total = renderer.pageCount
+                    require(total > 0) { "PDF has 0 pages" }
+                    for (idx in 0 until total) {
+                        val pageFile = File(tempDir, "page_$idx.jpg")
+                        renderer.openPage(idx).use { page ->
+                            val scale = targetWidthPx.toFloat() / page.width.coerceAtLeast(1).toFloat()
+                            val w = targetWidthPx.coerceIn(480, 1440)
+                            val h = (page.height * scale).toInt().coerceIn(480, 2600)
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            try {
+                                val canvas = Canvas(bmp)
+                                canvas.drawColor(Color.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                FileOutputStream(pageFile).use { out ->
+                                    bmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
+                                }
+                            } finally {
+                                bmp.recycle()
+                            }
+                        }
+                        var uploadedUrl: String? = null
+                        var lastErr: Throwable? = null
+                        repeat(2) {
+                            if (uploadedUrl == null) {
+                                val res = uploadRawFile(pageFile, "image/jpeg", folder)
+                                if (res.isSuccess) uploadedUrl = res.getOrThrow().secureUrl
+                                else lastErr = res.exceptionOrNull()
+                            }
+                        }
+                        pageFile.delete()
+                        val finalUrl = uploadedUrl ?: throw (lastErr ?: IOException("Page $idx upload failed"))
+                        urls.add(finalUrl)
+                        onPageProgress(idx + 1, total)
+                    }
+                }
+            } finally {
+                runCatching { pfd.close() }
+                runCatching { tempDir.deleteRecursively() }
+            }
+            urls
+        }
+    }
+
+    /**
+     * Splits a large video (> 7 MB) into <= 7 MB binary segments and uploads each to Cloudinary
+     * `raw/upload` with retry, bypassing Cloudinary's 10 MB single-file free limit.
+     */
+    suspend fun uploadChunkedFile(
+        file: File,
+        folder: String = "mashyguu_video_chunks",
+        chunkSizeBytes: Int = CHUNK_SIZE_BYTES,
+        onChunkProgress: (current: Int, total: Int) -> Unit = { _, _ -> }
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!isConfigured) throw CloudinaryConfigurationException("CLOUDINARY_NOT_CONFIGURED")
+            val ctx = context ?: throw IllegalStateException("Context required")
+            val totalLen = file.length()
+            require(totalLen > 0L) { "Empty file" }
+            val totalChunks = ((totalLen + chunkSizeBytes - 1L) / chunkSizeBytes).toInt().coerceAtLeast(1)
+            val tempDir = File(ctx.cacheDir, "vid_chunks_${System.currentTimeMillis()}").apply { mkdirs() }
+            val urls = mutableListOf<String>()
+            try {
+                val buf = ByteArray(64 * 1024)
+                FileInputStream(file).use { input ->
+                    for (idx in 0 until totalChunks) {
+                        val partFile = File(tempDir, "part_$idx.bin")
+                        var remaining = chunkSizeBytes.toLong()
+                        FileOutputStream(partFile).use { out ->
+                            while (remaining > 0L) {
+                                val toRead = minOf(remaining, buf.size.toLong()).toInt()
+                                val read = input.read(buf, 0, toRead)
+                                if (read == -1) break
+                                out.write(buf, 0, read)
+                                remaining -= read
+                            }
+                        }
+                        var uploadedUrl: String? = null
+                        var lastErr: Throwable? = null
+                        repeat(2) {
+                            if (uploadedUrl == null) {
+                                val res = uploadRawFile(partFile, "application/octet-stream", folder)
+                                if (res.isSuccess) uploadedUrl = res.getOrThrow().secureUrl
+                                else lastErr = res.exceptionOrNull()
+                            }
+                        }
+                        partFile.delete()
+                        urls.add(uploadedUrl ?: throw (lastErr ?: IOException("Chunk $idx upload failed")))
+                        onChunkProgress(idx + 1, totalChunks)
+                    }
+                }
+            } finally {
+                runCatching { tempDir.deleteRecursively() }
+            }
+            urls
+        }
+    }
+
+    /**
+     * Downloads all ordered chunk URLs and merges them seamlessly into a single cached MP4 file.
+     */
+    suspend fun downloadAndAssembleChunks(
+        chunkUrls: List<String>,
+        destFile: File,
+        onProgress: (Float) -> Unit = {}
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(chunkUrls.isNotEmpty()) { "No chunks" }
+            destFile.parentFile?.mkdirs()
+            val tempFile = File(destFile.parentFile, "${destFile.name}.assembling")
+            if (tempFile.exists()) tempFile.delete()
+            FileOutputStream(tempFile).use { merged ->
+                val buf = ByteArray(32 * 1024)
+                chunkUrls.forEachIndexed { idx, url ->
+                    require(isAllowedCloudinaryRawUrl(url)) { "Blocked non-Cloudinary chunk URL" }
+                    val req = Request.Builder().url(url).get().build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) throw IOException("Chunk download HTTP ${resp.code}")
+                        val body = resp.body ?: throw IOException("Empty chunk body")
+                        body.byteStream().use { input ->
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read == -1) break
+                                merged.write(buf, 0, read)
+                            }
+                        }
+                    }
+                    onProgress((idx + 1).toFloat() / chunkUrls.size.toFloat())
+                }
+            }
+            if (destFile.exists()) destFile.delete()
+            if (!tempFile.renameTo(destFile)) {
+                tempFile.copyTo(destFile, overwrite = true)
+                tempFile.delete()
+            }
+            onProgress(1f)
+            destFile
+        }
+    }
+
+    /**
+     * High-clarity QR code Base64 thumbnail guaranteed to fit Firestore's 60,000 char rule.
+     */
+    suspend fun createQrThumbBase64(uri: Uri): String = withContext(Dispatchers.IO) {
+        val qualities = listOf(82, 70, 58, 45)
+        val widths = listOf(420, 360, 300)
+        for (w in widths) {
+            for (q in qualities) {
+                val b64 = createTinyImageThumbBase64(uri, maxWidthPx = w, quality = q)
+                if (b64.isNotBlank() && b64.length <= 58_000) return@withContext b64
+            }
+        }
+        createTinyImageThumbBase64(uri, maxWidthPx = 240, quality = 40)
+    }
+
     private fun hasPdfMagicHeader(file: File): Boolean {
         return runCatching {
             val header = ByteArray(5)
@@ -469,6 +647,7 @@ class CloudinaryPdfRepository(
     companion object {
         private val CLOUD_NAME_REGEX = Regex("^[a-zA-Z0-9_-]{2,64}$")
         const val FREE_TIER_MAX_BYTES = 10L * 1024L * 1024L // 10 MB Cloudinary free raw upload limit
-        const val MAX_UPLOAD_BYTES = 100L * 1024L * 1024L
+        const val CHUNK_SIZE_BYTES = 7 * 1024 * 1024 // 7 MB safe segment size
+        const val MAX_UPLOAD_BYTES = 200L * 1024L * 1024L
     }
 }
