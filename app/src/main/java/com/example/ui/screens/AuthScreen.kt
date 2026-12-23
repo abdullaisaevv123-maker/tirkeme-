@@ -198,7 +198,17 @@ fun onGoogleSignInClicked(
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val msg = e.message.orEmpty().trim()
+            val isRealUserCancel = msg.isBlank() ||
+                msg.contains("cancelled by the user", ignoreCase = true) ||
+                msg.contains("canceled by the user", ignoreCase = true) ||
+                msg.contains("user canceled", ignoreCase = true) ||
+                msg.contains("user cancelled", ignoreCase = true)
+            if (isRealUserCancel) {
+                onAuthCancelled()
+            } else {
+                onAuthError(msg)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
