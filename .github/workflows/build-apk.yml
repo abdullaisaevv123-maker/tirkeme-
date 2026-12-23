@@ -75,6 +75,25 @@ jobs:
             echo "::warning::Cloudinary secrets are not set; upload will remain disabled in this APK."
           fi
 
+      - name: Restore app/google-services.json from Secret or verify file
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '^[[:space:]]*{'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
+            fi
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+          elif [ -f app/google-services.json ]; then
+            echo "Using app/google-services.json from repository."
+          else
+            echo "::error::Missing app/google-services.json and GOOGLE_SERVICES_JSON secret!"
+            exit 1
+          fi
+          python3 -c 'import json,sys; d=json.load(open("app/google-services.json",encoding="utf-8")); pkgs=[c.get("client_info",{}).get("android_client_info",{}).get("package_name") for c in d.get("client",[])]; print("google-services.json packages:", pkgs); sys.exit(0 if "com.aistudio.mashyguu.kqztvn" in pkgs else 1)'
+
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 
