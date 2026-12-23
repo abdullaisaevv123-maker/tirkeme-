@@ -330,3 +330,104 @@ test('Wallet top-up requests, payment settings, and atomic purchases are strictl
   await assertSucceeds(buyBatch.commit());
 });
 
+test('Only admin can update non-secret Cloudinary settings; api_secret is forbidden', async () => {
+  const admin = testEnv.authenticatedContext('admin_uid', {
+    email: 'abdullaisaevv123@gmail.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+  const member = testEnv.authenticatedContext('member_uid', {
+    email: 'member@example.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+
+  const validCfg = {
+    cloudName: 'demo-cloud-123',
+    uploadPreset: 'mashyguu_unsigned',
+    updatedAt: pastDate(),
+  };
+  await assertFails(member.doc('appConfig/cloudinarySettings').set(validCfg));
+  await assertFails(admin.doc('appConfig/cloudinarySettings').set({
+    ...validCfg,
+    api_secret: 'should-never-be-allowed',
+  }));
+  await assertFails(admin.doc('appConfig/cloudinarySettings').set({
+    cloudName: 'INVALID CLOUD!',
+    uploadPreset: 'mashyguu_unsigned',
+    updatedAt: pastDate(),
+  }));
+  await assertSucceeds(admin.doc('appConfig/cloudinarySettings').set(validCfg));
+  await assertSucceeds(member.doc('appConfig/cloudinarySettings').get());
+});
+
+test('Support thread locks user messages after receipt until admin replies, then unlocks Q&A', async () => {
+  const admin = testEnv.authenticatedContext('admin_uid', {
+    email: 'abdullaisaevv123@gmail.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+  const user = testEnv.authenticatedContext('user_uid', {
+    email: 'user@example.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+  const other = testEnv.authenticatedContext('other_uid', {
+    email: 'other@example.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+
+  // User creates support thread locked while waiting for admin receipt review
+  await assertSucceeds(user.doc('supportThreads/user_uid').set({
+    userId: 'user_uid',
+    userName: 'Айбек',
+    userEmail: 'user@example.com',
+    lastMessage: 'MBank: 500 сом',
+    awaitingAdminReply: true,
+    hasUnreadForAdmin: true,
+    hasUnreadForUser: false,
+    lastTopUpAmountKgs: 500,
+    lastTopUpBank: 'MBank',
+    updatedAt: pastDate(),
+  }));
+
+  // SYSTEM receipt message allowed while locked
+  await assertSucceeds(user.doc('supportThreads/user_uid/messages/m_sys').set({
+    senderUid: 'user_uid',
+    senderRole: 'SYSTEM',
+    text: 'Сиздин чегиңиз жөнөтүлдү!',
+    createdAt: pastDate(),
+  }));
+
+  // USER message MUST FAIL while awaitingAdminReply == true
+  await assertFails(user.doc('supportThreads/user_uid/messages/m_user_locked').set({
+    senderUid: 'user_uid',
+    senderRole: 'USER',
+    text: 'Тез карап бериңизчи',
+    createdAt: pastDate(),
+  }));
+
+  // Cross-user read & non-admin list MUST FAIL
+  await assertFails(other.doc('supportThreads/user_uid').get());
+  await assertFails(user.collection('supportThreads').get());
+
+  // Admin can list, reply, and unlock thread
+  await assertSucceeds(admin.collection('supportThreads').get());
+  await assertSucceeds(admin.doc('supportThreads/user_uid').update({
+    lastMessage: 'Кабыл алынды!',
+    awaitingAdminReply: false,
+    hasUnreadForAdmin: false,
+    hasUnreadForUser: true,
+    updatedAt: pastDate(),
+  }));
+  await assertSucceeds(admin.doc('supportThreads/user_uid/messages/m_admin').set({
+    senderUid: 'admin_uid',
+    senderRole: 'ADMIN',
+    text: 'Саламатсызбы, чегиңиз кабыл алынды!',
+    createdAt: pastDate(),
+  }));
+
+  // Now that awaitingAdminReply == false, user CAN send follow-up Q&A messages
+  await assertSucceeds(user.doc('supportThreads/user_uid/messages/m_user_ok').set({
+    senderUid: 'user_uid',
+    senderRole: 'USER',
+    text: 'Чоң рахмат!',
+    createdAt: pastDate(),
+  }));
+});

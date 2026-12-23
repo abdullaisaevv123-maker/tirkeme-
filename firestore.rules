@@ -358,16 +358,30 @@ service cloud.firestore {
     }
 
     match /appConfig/{docId} {
-      allow get: if isSignedIn() && docId == 'paymentSettings';
+      allow get: if isSignedIn() && (docId == 'paymentSettings' || docId == 'cloudinarySettings');
       allow list: if false;
 
-      allow create, update: if isAdmin() &&
-        docId == 'paymentSettings' &&
-        incoming().keys().hasAll(['updatedAt']) &&
-        incoming().keys().hasOnly([
-          'mbankNumber', 'mbankName', 'obankNumber', 'obankName', 'note', 'updatedAt'
-        ]) &&
-        isValidPaymentSettings(incoming());
+      allow create, update: if isAdmin() && (
+        (
+          docId == 'paymentSettings' &&
+          incoming().keys().hasAll(['updatedAt']) &&
+          incoming().keys().hasOnly([
+            'mbankNumber', 'mbankName', 'obankNumber', 'obankName', 'note', 'updatedAt'
+          ]) &&
+          isValidPaymentSettings(incoming())
+        ) ||
+        (
+          docId == 'cloudinarySettings' &&
+          incoming().keys().hasAll(['cloudName', 'uploadPreset', 'updatedAt']) &&
+          incoming().keys().hasOnly(['cloudName', 'uploadPreset', 'updatedAt']) &&
+          incoming().cloudName is string &&
+          incoming().cloudName.matches('^[a-zA-Z0-9_\\-]{2,64}$') &&
+          incoming().uploadPreset is string &&
+          incoming().uploadPreset.size() >= 1 &&
+          incoming().uploadPreset.size() <= 128 &&
+          isValidTimestamp(incoming().updatedAt)
+        )
+      );
 
       allow delete: if false;
     }
@@ -472,6 +486,98 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'processedAt']);
 
       allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    match /supportThreads/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if (isOwner(userId) || isAdmin()) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'awaitingAdminReply', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'userId', 'userName', 'userEmail', 'lastMessage',
+          'awaitingAdminReply', 'hasUnreadForAdmin', 'hasUnreadForUser',
+          'lastTopUpAmountKgs', 'lastTopUpBank', 'updatedAt'
+        ]) &&
+        incoming().userId is string && incoming().userId == userId &&
+        incoming().awaitingAdminReply is bool &&
+        (!('userName' in incoming()) || (incoming().userName is string && incoming().userName.size() <= 80)) &&
+        (!('userEmail' in incoming()) || (incoming().userEmail is string && incoming().userEmail.size() <= 120)) &&
+        (!('lastMessage' in incoming()) || (incoming().lastMessage is string && incoming().lastMessage.size() <= 600)) &&
+        (!('hasUnreadForAdmin' in incoming()) || incoming().hasUnreadForAdmin is bool) &&
+        (!('hasUnreadForUser' in incoming()) || incoming().hasUnreadForUser is bool) &&
+        (!('lastTopUpAmountKgs' in incoming()) || (incoming().lastTopUpAmountKgs is int && incoming().lastTopUpAmountKgs >= 0 && incoming().lastTopUpAmountKgs <= 1000000)) &&
+        (!('lastTopUpBank' in incoming()) || (incoming().lastTopUpBank is string && incoming().lastTopUpBank.size() <= 20)) &&
+        isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isValidId(userId) &&
+        incoming().userId == existing().userId &&
+        incoming().keys().hasOnly([
+          'userId', 'userName', 'userEmail', 'lastMessage',
+          'awaitingAdminReply', 'hasUnreadForAdmin', 'hasUnreadForUser',
+          'lastTopUpAmountKgs', 'lastTopUpBank', 'updatedAt'
+        ]) &&
+        (!('lastMessage' in incoming()) || (incoming().lastMessage is string && incoming().lastMessage.size() <= 600)) &&
+        isValidTimestamp(incoming().updatedAt) &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            (
+              // Clearing unread flag
+              incoming().diff(existing()).affectedKeys().hasOnly(['hasUnreadForUser', 'updatedAt']) ||
+              // Locking thread when submitting a new top-up receipt
+              (
+                incoming().awaitingAdminReply == true &&
+                incoming().hasUnreadForAdmin == true &&
+                incoming().hasUnreadForUser == false &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'userName', 'userEmail', 'lastMessage', 'awaitingAdminReply',
+                  'hasUnreadForAdmin', 'hasUnreadForUser',
+                  'lastTopUpAmountKgs', 'lastTopUpBank', 'updatedAt'
+                ])
+              ) ||
+              // Normal reply allowed ONLY when admin has already replied (not awaiting)
+              (
+                existing().awaitingAdminReply == false &&
+                incoming().awaitingAdminReply == false &&
+                incoming().hasUnreadForAdmin == true &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'userName', 'userEmail', 'lastMessage',
+                  'hasUnreadForAdmin', 'hasUnreadForUser', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      match /messages/{messageId} {
+        allow get, list: if isOwner(userId) || isAdmin();
+
+        allow create: if isValidId(userId) &&
+          isValidId(messageId) &&
+          incoming().keys().hasAll(['senderUid', 'senderRole', 'text', 'createdAt']) &&
+          incoming().keys().hasOnly(['senderUid', 'senderRole', 'text', 'receiptThumbBase64', 'createdAt']) &&
+          incoming().senderUid is string && incoming().senderUid == request.auth.uid &&
+          incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 1000 &&
+          (!('receiptThumbBase64' in incoming()) || (incoming().receiptThumbBase64 is string && incoming().receiptThumbBase64.size() <= 60000)) &&
+          isValidTimestamp(incoming().createdAt) &&
+          (
+            (isAdmin() && incoming().senderRole == 'ADMIN') ||
+            (isOwner(userId) && incoming().senderRole == 'SYSTEM') ||
+            (
+              isOwner(userId) &&
+              incoming().senderRole == 'USER' &&
+              exists(/databases/$(database)/documents/supportThreads/$(userId)) &&
+              get(/databases/$(database)/documents/supportThreads/$(userId)).data.awaitingAdminReply == false
+            )
+          );
+
+        allow update, delete: if false;
+      }
     }
   }
 }

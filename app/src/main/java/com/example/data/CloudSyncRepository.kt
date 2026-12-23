@@ -203,6 +203,41 @@ data class FsTopUpRequest(
     @ServerTimestamp val processedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class FsCloudinarySettings(
+    val cloudName: String = "",
+    val uploadPreset: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FsSupportThread(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val userEmail: String = "",
+    val lastMessage: String = "",
+    val awaitingAdminReply: Boolean = false,
+    val hasUnreadForAdmin: Boolean = false,
+    val hasUnreadForUser: Boolean = false,
+    val lastTopUpAmountKgs: Long = 0L,
+    val lastTopUpBank: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FsSupportMessage(
+    @DocumentId val id: String = "",
+    val senderUid: String = "",
+    val senderRole: String = "USER",
+    val text: String = "",
+    val receiptThumbBase64: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
 class CloudSyncRepository(private val db: FirebaseFirestore) {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
@@ -1049,6 +1084,334 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
+        }
+    }
+
+    // ---------- Non-secret Runtime Cloudinary Settings ----------
+
+    fun observeCloudinarySettings(uid: String): Flow<CloudinarySettings> = flow {
+        val path = "appConfig/cloudinarySettings"
+        emitAll(
+            db.collection("appConfig").document("cloudinarySettings")
+                .snapshots()
+                .map { snap ->
+                    val dto = snap.toObject(FsCloudinarySettings::class.java)
+                    if (dto == null) CloudinarySettings()
+                    else CloudinarySettings(
+                        cloudName = dto.cloudName.trim(),
+                        uploadPreset = dto.uploadPreset.trim()
+                    )
+                }
+                .catch { handleStreamError(it, OperationType.GET, path, uid) }
+        )
+    }
+
+    suspend fun saveCloudinarySettings(settings: CloudinarySettings): Result<Unit> {
+        val docPath = "appConfig/cloudinarySettings"
+        return try {
+            requireUserId()
+            val payload = mapOf(
+                "cloudName" to settings.cloudName.trim().take(64),
+                "uploadPreset" to settings.uploadPreset.trim().take(128),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("appConfig").document("cloudinarySettings").set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // ---------- Tech Support Chat (receipt 15-min lock + Admin Q&A unlock) ----------
+
+    private fun mapSupportThread(dto: FsSupportThread): SupportThreadItem = SupportThreadItem(
+        userId = dto.userId.ifBlank { dto.id },
+        userName = dto.userName,
+        userEmail = dto.userEmail,
+        lastMessage = dto.lastMessage,
+        awaitingAdminReply = dto.awaitingAdminReply,
+        hasUnreadForAdmin = dto.hasUnreadForAdmin,
+        hasUnreadForUser = dto.hasUnreadForUser,
+        lastTopUpAmountKgs = dto.lastTopUpAmountKgs.toInt(),
+        lastTopUpBank = dto.lastTopUpBank,
+        updatedAtMillis = dto.updatedAt?.toDate()?.time ?: 0L
+    )
+
+    private fun mapSupportMessage(dto: FsSupportMessage): SupportMessageItem = SupportMessageItem(
+        id = dto.id,
+        senderUid = dto.senderUid,
+        senderRole = enumValues<SupportMessageRole>().firstOrNull { it.name == dto.senderRole } ?: SupportMessageRole.USER,
+        text = dto.text,
+        receiptThumbBase64 = dto.receiptThumbBase64,
+        createdAtMillis = dto.createdAt?.toDate()?.time ?: 0L
+    )
+
+    fun observeUserSupportThread(uid: String): Flow<SupportThreadItem?> = flow {
+        val path = "supportThreads/$uid"
+        emitAll(
+            db.collection("supportThreads").document(uid)
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(FsSupportThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?.let(::mapSupportThread)
+                }
+                .catch { handleStreamError(it, OperationType.GET, path, uid) }
+        )
+    }
+
+    fun observeAllSupportThreads(adminUid: String): Flow<List<SupportThreadItem>> = flow {
+        val path = "supportThreads"
+        emitAll(
+            db.collection("supportThreads")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(FsSupportThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .map(::mapSupportThread)
+                        .sortedWith(
+                            compareByDescending<SupportThreadItem> { it.hasUnreadForAdmin || it.awaitingAdminReply }
+                                .thenByDescending { it.updatedAtMillis }
+                        )
+                }
+                .catch { handleStreamError(it, OperationType.LIST, path, adminUid) }
+        )
+    }
+
+    fun observeSupportMessages(threadUserId: String, viewerUid: String): Flow<List<SupportMessageItem>> = flow {
+        val path = "supportThreads/$threadUserId/messages"
+        emitAll(
+            db.collection("supportThreads").document(threadUserId).collection("messages")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(FsSupportMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .map(::mapSupportMessage)
+                        .sortedBy { it.createdAtMillis }
+                }
+                .catch { handleStreamError(it, OperationType.LIST, path, viewerUid) }
+        )
+    }
+
+    suspend fun recordReceiptSupportMessage(
+        userName: String,
+        userEmail: String,
+        bank: TopUpBank,
+        amountKgs: Int,
+        receiptThumbBase64: String,
+        summaryText: String
+    ): Result<Unit> {
+        var docPath = "supportThreads"
+        return try {
+            val uid = requireUserId()
+            val threadRef = db.collection("supportThreads").document(uid)
+            docPath = threadRef.path
+            val existing = threadRef.get().await()
+            val cleanText = summaryText.trim().take(600).ifBlank {
+                "${bank.label}: $amountKgs сом"
+            }
+            if (!existing.exists()) {
+                val createPayload = mutableMapOf<String, Any>(
+                    "userId" to uid,
+                    "lastMessage" to cleanText,
+                    "awaitingAdminReply" to true,
+                    "hasUnreadForAdmin" to true,
+                    "hasUnreadForUser" to false,
+                    "lastTopUpAmountKgs" to amountKgs.coerceIn(0, 1_000_000).toLong(),
+                    "lastTopUpBank" to bank.label,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (userName.isNotBlank()) createPayload["userName"] = userName.trim().take(80)
+                if (userEmail.isNotBlank()) createPayload["userEmail"] = userEmail.trim().take(120)
+                threadRef.set(createPayload).await()
+            } else {
+                val updatePayload = mutableMapOf<String, Any>(
+                    "lastMessage" to cleanText,
+                    "awaitingAdminReply" to true,
+                    "hasUnreadForAdmin" to true,
+                    "hasUnreadForUser" to false,
+                    "lastTopUpAmountKgs" to amountKgs.coerceIn(0, 1_000_000).toLong(),
+                    "lastTopUpBank" to bank.label,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (userName.isNotBlank()) updatePayload["userName"] = userName.trim().take(80)
+                if (userEmail.isNotBlank()) updatePayload["userEmail"] = userEmail.trim().take(120)
+                threadRef.update(updatePayload).await()
+            }
+
+            val msgRef = threadRef.collection("messages").document()
+            docPath = msgRef.path
+            val msgPayload = mutableMapOf<String, Any>(
+                "senderUid" to uid,
+                "senderRole" to SupportMessageRole.SYSTEM.name,
+                "text" to cleanText.take(1000),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (receiptThumbBase64.isNotBlank() && receiptThumbBase64.length <= 60_000) {
+                msgPayload["receiptThumbBase64"] = receiptThumbBase64
+            }
+            msgRef.set(msgPayload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendUserSupportMessage(
+        userName: String,
+        userEmail: String,
+        text: String
+    ): Result<Unit> {
+        var docPath = "supportThreads"
+        return try {
+            val uid = requireUserId()
+            val cleanText = text.trim().take(1000)
+            require(cleanText.isNotEmpty())
+            val threadRef = db.collection("supportThreads").document(uid)
+            docPath = threadRef.path
+            val snap = threadRef.get().await()
+            if (!snap.exists()) {
+                val payload = mutableMapOf<String, Any>(
+                    "userId" to uid,
+                    "lastMessage" to cleanText.take(600),
+                    "awaitingAdminReply" to false,
+                    "hasUnreadForAdmin" to true,
+                    "hasUnreadForUser" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (userName.isNotBlank()) payload["userName"] = userName.trim().take(80)
+                if (userEmail.isNotBlank()) payload["userEmail"] = userEmail.trim().take(120)
+                threadRef.set(payload).await()
+            } else {
+                val awaiting = snap.getBoolean("awaitingAdminReply") ?: false
+                check(!awaiting) { "AWAITING_ADMIN_REPLY" }
+                val payload = mutableMapOf<String, Any>(
+                    "lastMessage" to cleanText.take(600),
+                    "hasUnreadForAdmin" to true,
+                    "hasUnreadForUser" to false,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (userName.isNotBlank()) payload["userName"] = userName.trim().take(80)
+                if (userEmail.isNotBlank()) payload["userEmail"] = userEmail.trim().take(120)
+                threadRef.update(payload).await()
+            }
+            val msgRef = threadRef.collection("messages").document()
+            docPath = msgRef.path
+            msgRef.set(
+                mapOf(
+                    "senderUid" to uid,
+                    "senderRole" to SupportMessageRole.USER.name,
+                    "text" to cleanText,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendAdminSupportReply(
+        targetUserId: String,
+        targetUserName: String,
+        targetUserEmail: String,
+        text: String
+    ): Result<Unit> {
+        var docPath = "supportThreads/$targetUserId"
+        return try {
+            val adminUid = requireUserId()
+            val cleanText = text.trim().take(1000)
+            require(cleanText.isNotEmpty())
+            val threadRef = db.collection("supportThreads").document(targetUserId)
+            val snap = threadRef.get().await()
+            if (!snap.exists()) {
+                val payload = mutableMapOf<String, Any>(
+                    "userId" to targetUserId,
+                    "lastMessage" to cleanText.take(600),
+                    "awaitingAdminReply" to false,
+                    "hasUnreadForAdmin" to false,
+                    "hasUnreadForUser" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (targetUserName.isNotBlank()) payload["userName"] = targetUserName.trim().take(80)
+                if (targetUserEmail.isNotBlank()) payload["userEmail"] = targetUserEmail.trim().take(120)
+                threadRef.set(payload).await()
+            } else {
+                threadRef.update(
+                    mapOf(
+                        "lastMessage" to cleanText.take(600),
+                        "awaitingAdminReply" to false,
+                        "hasUnreadForAdmin" to false,
+                        "hasUnreadForUser" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            val msgRef = threadRef.collection("messages").document()
+            docPath = msgRef.path
+            msgRef.set(
+                mapOf(
+                    "senderUid" to adminUid,
+                    "senderRole" to SupportMessageRole.ADMIN.name,
+                    "text" to cleanText,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markSupportThreadReadByUser(): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("supportThreads").document(uid)
+            val snap = ref.get().await()
+            if (snap.exists() && (snap.getBoolean("hasUnreadForUser") == true)) {
+                ref.update(
+                    mapOf(
+                        "hasUnreadForUser" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.success(Unit)
+        }
+    }
+
+    suspend fun markSupportThreadReadByAdmin(targetUserId: String): Result<Unit> {
+        return try {
+            requireUserId()
+            val ref = db.collection("supportThreads").document(targetUserId)
+            val snap = ref.get().await()
+            if (snap.exists() && (snap.getBoolean("hasUnreadForAdmin") == true)) {
+                ref.update(
+                    mapOf(
+                        "hasUnreadForAdmin" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.success(Unit)
         }
     }
 }

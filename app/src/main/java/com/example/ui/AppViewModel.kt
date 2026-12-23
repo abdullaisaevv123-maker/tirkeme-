@@ -24,6 +24,7 @@ import com.example.data.ChapterSearchResult
 import com.example.data.CloudSyncRepository
 import com.example.data.CloudinaryConfigurationException
 import com.example.data.CloudinaryPdfRepository
+import com.example.data.CloudinarySettings
 import com.example.data.GuideTopicId
 import com.example.data.LocalizedContent
 import com.example.data.MeasurementItem
@@ -40,17 +41,22 @@ import com.example.data.SelectedMediaInfo
 import com.example.data.SharedCourseItem
 import com.example.data.SharedPdfItem
 import com.example.data.SharedVideoItem
+import com.example.data.SupportMessageItem
+import com.example.data.SupportThreadItem
 import com.example.data.TimerState
 import com.example.data.TopUpBank
 import com.example.data.TopUpRequestItem
+import com.example.data.TopUpStatus
 import com.example.data.UploadContentType
 import com.example.data.UserPdfEntity
 import com.example.data.UserPrefs
 import com.example.data.WalletAccount
 import com.example.data.extendedStringsFor
 import com.example.data.stringsFor
+import com.example.data.supportStringsFor
 import com.example.data.walletStringsFor
 import com.example.ui.theme.ThemeMode
+import com.example.util.AppNotificationHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -64,6 +70,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -91,7 +99,14 @@ data class MainUiState(
     val wallet: WalletAccount = WalletAccount(),
     val purchases: List<PurchaseItem> = emptyList(),
     val topUpRequests: List<TopUpRequestItem> = emptyList(),
+    val cloudinarySettings: CloudinarySettings = CloudinarySettings(),
     val isCloudinaryConfigured: Boolean = false,
+    val isTestingCloudinary: Boolean = false,
+    val supportThreads: List<SupportThreadItem> = emptyList(),
+    val userSupportThread: SupportThreadItem? = null,
+    val activeAdminSupportThreadId: String? = null,
+    val activeSupportMessages: List<SupportMessageItem> = emptyList(),
+    val isSupportChatOpen: Boolean = false,
     val isImportingPdf: Boolean = false,
     val isUploadingMedia: Boolean = false,
     val mediaUploadProgress: Float? = null,
@@ -110,6 +125,7 @@ data class MainUiState(
     val activeGuideModal: GuideTopicId? = null,
     val isAdminStudioOpen: Boolean = false,
     val adminStudioInitialType: UploadContentType = UploadContentType.PDF,
+    val adminStudioInitialSection: Int = 0,
     val isWalletSheetOpen: Boolean = false,
     val paywallTarget: PaywallTarget? = null,
     val pendingTrainingCourse: SharedCourseItem? = null,
@@ -151,6 +167,10 @@ class AppViewModel(
     private val _activeGuideModal = MutableStateFlow<GuideTopicId?>(null)
     private val _isAdminStudioOpen = MutableStateFlow(false)
     private val _adminStudioInitialType = MutableStateFlow(UploadContentType.PDF)
+    private val _adminStudioInitialSection = MutableStateFlow(0)
+    private val _isTestingCloudinary = MutableStateFlow(false)
+    private val _isSupportChatOpen = MutableStateFlow(false)
+    private val _activeAdminSupportThreadId = MutableStateFlow<String?>(null)
     private val _isWalletSheetOpen = MutableStateFlow(false)
     private val _paywallTarget = MutableStateFlow<PaywallTarget?>(null)
     private val _pendingTrainingCourse = MutableStateFlow<SharedCourseItem?>(null)
@@ -161,6 +181,15 @@ class AppViewModel(
 
     private var timerJob: Job? = null
     private var lastSavedProgress: Pair<String, Int>? = null
+
+    // Notification guards so loud alerts fire only on genuine new/changed events (never on initial snapshot)
+    private var topUpAlertsInitialized = false
+    private val seenTopUpStatuses = mutableMapOf<String, TopUpStatus>()
+    private val seenAdminPendingIds = mutableSetOf<String>()
+    private var userSupportAlertInitialized = false
+    private var lastSeenUserSupportReplyTs = 0L
+    private var adminSupportAlertsInitialized = false
+    private val seenAdminSupportTimestamps = mutableMapOf<String, Long>()
 
     private fun isPureCancellation(error: Throwable): Boolean {
         return error is CancellationException &&
@@ -330,9 +359,57 @@ class AppViewModel(
     private val safeTopUpRequests = (
         if (isAdmin) cloudRepo.observeAllTopUpRequests(currentUserId)
         else cloudRepo.observeUserTopUpRequests(currentUserId)
+    )
+        .onEach { list -> handleTopUpNotifications(list) }
+        .catch { e ->
+            if (isPureCancellation(e)) throw e
+            emit(emptyList())
+        }
+
+    private val safeCloudinarySettings = cloudRepo.observeCloudinarySettings(currentUserId)
+        .onEach { cfg -> cloudinaryRepo.updateRuntimeSettings(cfg) }
+        .catch { e ->
+            if (isPureCancellation(e)) throw e
+            emit(CloudinarySettings())
+        }
+
+    private val safeUserSupportThread = (
+        if (isAdmin) flowOf(null)
+        else cloudRepo.observeUserSupportThread(currentUserId)
+            .onEach { thread -> handleUserSupportNotification(thread) }
+    ).catch { e ->
+        if (isPureCancellation(e)) throw e
+        emit(null)
+    }
+
+    private val safeAllSupportThreads = (
+        if (isAdmin) cloudRepo.observeAllSupportThreads(currentUserId)
+            .onEach { list -> handleAdminSupportNotifications(list) }
+        else flowOf(emptyList())
     ).catch { e ->
         if (isPureCancellation(e)) throw e
         emit(emptyList())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val safeActiveSupportMessages = combine(
+        _isSupportChatOpen,
+        _activeAdminSupportThreadId,
+        _activeTab
+    ) { chatOpen, adminThreadId, tab ->
+        Triple(chatOpen, adminThreadId, tab)
+    }.flatMapLatest { (chatOpen, adminThreadId, tab) ->
+        val targetId = when {
+            isAdmin && tab == AppTab.ADMIN && !adminThreadId.isNullOrBlank() -> adminThreadId
+            !isAdmin && chatOpen -> currentUserId
+            else -> null
+        }
+        if (targetId == null) flowOf(emptyList())
+        else cloudRepo.observeSupportMessages(targetId, currentUserId)
+            .catch { e ->
+                if (isPureCancellation(e)) throw e
+                emit(emptyList())
+            }
     }
 
     private val mergedPrefsFlow = combine(
@@ -407,11 +484,25 @@ class AppViewModel(
     private val overlayBundle = combine(
         _isTimerOpen,
         _activeGuideModal,
-        combine(_isAdminStudioOpen, _adminStudioInitialType) { open, type -> open to type },
+        combine(_isAdminStudioOpen, _adminStudioInitialType, _adminStudioInitialSection) { open, type, sec ->
+            Triple(open, type, sec)
+        },
         _pendingTrainingCourse,
         _toastMessage
     ) { timerOpen, guideId, studio, pendingCourse, toast ->
-        OverlayBundle(timerOpen, guideId, studio.first, studio.second, pendingCourse, toast)
+        OverlayBundle(timerOpen, guideId, studio.first, studio.second, studio.third, pendingCourse, toast)
+    }
+
+    private val supportBundle = combine(
+        safeCloudinarySettings,
+        _isTestingCloudinary,
+        safeUserSupportThread,
+        safeAllSupportThreads,
+        combine(_isSupportChatOpen, _activeAdminSupportThreadId, safeActiveSupportMessages) { open, activeId, msgs ->
+            Triple(open, activeId, msgs)
+        }
+    ) { cfg, testing, userThread, allThreads, chat ->
+        SupportBundle(cfg, testing, userThread, allThreads, chat.first, chat.second, chat.third)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
@@ -419,8 +510,11 @@ class AppViewModel(
         mediaBundle,
         walletBundle,
         bookAndPdfBundle,
-        overlayBundle
-    ) { cloud, media, wallet, bp, overlay ->
+        combine(overlayBundle, supportBundle) { ov, sp -> ov to sp }
+    ) { cloud, media, wallet, bp, ovSp ->
+        val overlay = ovSp.first
+        val support = ovSp.second
+        cloudinaryRepo.updateRuntimeSettings(support.cloudinarySettings)
         MainUiState(
             userId = currentUserId,
             activeTab = bp.uiCore.tab,
@@ -438,7 +532,14 @@ class AppViewModel(
             wallet = wallet.wallet,
             purchases = wallet.purchases,
             topUpRequests = wallet.topUpRequests,
+            cloudinarySettings = support.cloudinarySettings,
             isCloudinaryConfigured = cloudinaryRepo.isConfigured,
+            isTestingCloudinary = support.isTestingCloudinary,
+            supportThreads = support.allThreads,
+            userSupportThread = support.userThread,
+            activeAdminSupportThreadId = support.activeAdminThreadId,
+            activeSupportMessages = support.activeMessages,
+            isSupportChatOpen = support.isChatOpen,
             isImportingPdf = bp.pdfCore.importing,
             isUploadingMedia = bp.pdfCore.uploading,
             mediaUploadProgress = bp.pdfCore.uploadProgress,
@@ -457,6 +558,7 @@ class AppViewModel(
             activeGuideModal = overlay.guideId,
             isAdminStudioOpen = overlay.studioOpen,
             adminStudioInitialType = overlay.studioType,
+            adminStudioInitialSection = overlay.studioSection,
             isWalletSheetOpen = wallet.overlay.walletOpen,
             paywallTarget = wallet.overlay.paywallTarget,
             pendingTrainingCourse = overlay.pendingCourse,
@@ -487,8 +589,117 @@ class AppViewModel(
     private fun currentStrings() = stringsFor(uiState.value.prefs.language)
     private fun currentExtended() = extendedStringsFor(uiState.value.prefs.language)
     private fun currentWalletStrings() = walletStringsFor(uiState.value.prefs.language)
+    private fun currentSupport() = supportStringsFor(uiState.value.prefs.language)
+
+    private fun fireLoudAlert(notificationId: Int, title: String, body: String) {
+        val sp = currentSupport()
+        AppNotificationHelper.showLoudAlert(
+            context = app,
+            channelName = sp.notifChannelName,
+            channelDesc = sp.notifChannelDesc,
+            notificationId = notificationId,
+            title = title,
+            body = body
+        )
+    }
+
+    private fun handleTopUpNotifications(list: List<TopUpRequestItem>) {
+        if (!topUpAlertsInitialized) {
+            list.forEach {
+                seenTopUpStatuses[it.id] = it.status
+                if (it.status == TopUpStatus.PENDING) seenAdminPendingIds.add(it.id)
+            }
+            topUpAlertsInitialized = true
+            return
+        }
+        val sp = currentSupport()
+        if (isAdmin) {
+            list.filter { it.status == TopUpStatus.PENDING && it.id !in seenAdminPendingIds }.forEach { req ->
+                seenAdminPendingIds.add(req.id)
+                val who = req.userName.ifBlank { req.userEmail.substringBefore("@") }
+                fireLoudAlert(
+                    notificationId = req.id.hashCode(),
+                    title = sp.notifAdminNewReceiptTitle,
+                    body = sp.notifAdminNewReceiptBody(who, req.amountKgs)
+                )
+            }
+            list.forEach { seenTopUpStatuses[it.id] = it.status }
+        } else {
+            list.forEach { req ->
+                val prev = seenTopUpStatuses[req.id]
+                seenTopUpStatuses[req.id] = req.status
+                if (prev != null && prev != req.status) {
+                    when (req.status) {
+                        TopUpStatus.APPROVED -> fireLoudAlert(
+                            notificationId = req.id.hashCode(),
+                            title = sp.notifTopUpApprovedTitle,
+                            body = sp.notifTopUpApprovedBody(req.amountKgs)
+                        )
+                        TopUpStatus.REJECTED -> fireLoudAlert(
+                            notificationId = req.id.hashCode(),
+                            title = sp.notifTopUpRejectedTitle,
+                            body = sp.notifTopUpRejectedBody
+                        )
+                        TopUpStatus.PENDING -> Unit
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleUserSupportNotification(thread: SupportThreadItem?) {
+        if (!userSupportAlertInitialized) {
+            lastSeenUserSupportReplyTs = thread?.updatedAtMillis ?: 0L
+            userSupportAlertInitialized = true
+            return
+        }
+        if (thread != null && thread.hasUnreadForUser && thread.updatedAtMillis > lastSeenUserSupportReplyTs) {
+            lastSeenUserSupportReplyTs = thread.updatedAtMillis
+            val sp = currentSupport()
+            fireLoudAlert(
+                notificationId = ("sup_user_${thread.updatedAtMillis}").hashCode(),
+                title = sp.notifSupportReplyTitle,
+                body = sp.notifSupportReplyBody(thread.lastMessage.take(120))
+            )
+        }
+    }
+
+    private fun handleAdminSupportNotifications(list: List<SupportThreadItem>) {
+        if (!adminSupportAlertsInitialized) {
+            list.forEach { seenAdminSupportTimestamps[it.userId] = it.updatedAtMillis }
+            adminSupportAlertsInitialized = true
+            return
+        }
+        val sp = currentSupport()
+        list.forEach { thread ->
+            val prev = seenAdminSupportTimestamps[thread.userId] ?: 0L
+            seenAdminSupportTimestamps[thread.userId] = thread.updatedAtMillis
+            if (thread.hasUnreadForAdmin && thread.updatedAtMillis > prev) {
+                val who = thread.userName.ifBlank { thread.userEmail.substringBefore("@") }
+                fireLoudAlert(
+                    notificationId = ("sup_adm_${thread.userId}").hashCode(),
+                    title = sp.notifAdminNewMessageTitle,
+                    body = sp.notifAdminNewMessageBody(who)
+                )
+            }
+        }
+    }
+
+    private fun formatUploadError(err: Throwable, fileSizeBytes: Long = 0L): String {
+        if (err is CloudinaryConfigurationException) return currentExtended().studioMissingSecrets
+        val clean = err.message.orEmpty()
+            .replace(Regex("[\r\n]+"), " ")
+            .trim()
+            .take(160)
+        val sizeHint = if (fileSizeBytes > 10_000_000L) {
+            val mb = String.format(java.util.Locale.US, "%.1f", fileSizeBytes / 1_048_576.0)
+            " " + currentSupport().videoSizeWarning(mb)
+        } else ""
+        return (if (clean.isNotBlank()) "${currentExtended().studioUploadFailed} ($clean)" else currentExtended().studioUploadFailed) + sizeHint
+    }
 
     fun selectTab(tab: AppTab) {
+        if (tab == AppTab.ADMIN && !isAdmin) return
         _activeTab.value = tab
     }
 
@@ -500,13 +711,115 @@ class AppViewModel(
         _activeGuideModal.value = null
     }
 
-    fun openAdminStudio(initialType: UploadContentType = UploadContentType.PDF) {
+    fun openAdminStudio(initialType: UploadContentType = UploadContentType.PDF, initialSection: Int = 0) {
+        if (!isAdmin) return
         _adminStudioInitialType.value = initialType
-        _isAdminStudioOpen.value = true
+        _adminStudioInitialSection.value = initialSection
+        _isAdminStudioOpen.value = false
+        _activeTab.value = AppTab.ADMIN
     }
 
     fun closeAdminStudio() {
         _isAdminStudioOpen.value = false
+    }
+
+    fun openSupportChat() {
+        _isSupportChatOpen.value = true
+        if (!isAdmin) {
+            viewModelScope.launch { cloudRepo.markSupportThreadReadByUser() }
+        }
+    }
+
+    fun closeSupportChat() {
+        _isSupportChatOpen.value = false
+    }
+
+    fun sendUserSupportMessage(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        if (uiState.value.userSupportThread?.awaitingAdminReply == true) {
+            _toastMessage.value = currentSupport().supportWaitToast
+            return
+        }
+        viewModelScope.launch {
+            val displayName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+            val res = cloudRepo.sendUserSupportMessage(displayName, userEmail, clean)
+            if (res.isFailure) {
+                val msg = res.exceptionOrNull()?.message.orEmpty()
+                _toastMessage.value = if (msg.contains("AWAITING_ADMIN_REPLY")) {
+                    currentSupport().supportWaitToast
+                } else {
+                    currentExtended().studioUploadFailed
+                }
+            }
+        }
+    }
+
+    fun selectAdminSupportThread(thread: SupportThreadItem?) {
+        _activeAdminSupportThreadId.value = thread?.userId
+        if (thread != null && isAdmin) {
+            viewModelScope.launch { cloudRepo.markSupportThreadReadByAdmin(thread.userId) }
+        }
+    }
+
+    fun sendAdminSupportReply(thread: SupportThreadItem, text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty() || !isAdmin) return
+        viewModelScope.launch {
+            val res = cloudRepo.sendAdminSupportReply(
+                targetUserId = thread.userId,
+                targetUserName = thread.userName,
+                targetUserEmail = thread.userEmail,
+                text = clean
+            )
+            if (res.isFailure) {
+                _toastMessage.value = currentExtended().studioUploadFailed
+            }
+        }
+    }
+
+    fun saveCloudinarySettings(settings: CloudinarySettings) {
+        if (!isAdmin) return
+        val cloud = settings.cloudName.trim()
+        val preset = settings.uploadPreset.trim()
+        if (!Regex("^[a-z0-9_-]{3,64}$").matches(cloud) || preset.isBlank() || preset.startsWith("MY_")) {
+            _toastMessage.value = currentSupport().cloudinaryInvalidToast
+            return
+        }
+        val cleanSettings = CloudinarySettings(cloudName = cloud, uploadPreset = preset)
+        viewModelScope.launch {
+            val res = cloudRepo.saveCloudinarySettings(cleanSettings)
+            if (res.isSuccess) {
+                cloudinaryRepo.updateRuntimeSettings(cleanSettings)
+                _toastMessage.value = currentSupport().cloudinarySavedToast
+            } else {
+                _toastMessage.value = currentExtended().studioUploadFailed
+            }
+        }
+    }
+
+    fun testCloudinaryConnection(settings: CloudinarySettings) {
+        if (!isAdmin || _isTestingCloudinary.value) return
+        val cloud = settings.cloudName.trim()
+        val preset = settings.uploadPreset.trim()
+        if (!Regex("^[a-z0-9_-]{3,64}$").matches(cloud) || preset.isBlank() || preset.startsWith("MY_")) {
+            _toastMessage.value = currentSupport().cloudinaryInvalidToast
+            return
+        }
+        val cleanSettings = CloudinarySettings(cloudName = cloud, uploadPreset = preset)
+        viewModelScope.launch {
+            _isTestingCloudinary.value = true
+            val res = cloudinaryRepo.testConnection(cleanSettings)
+            _isTestingCloudinary.value = false
+            res.onSuccess {
+                cloudRepo.saveCloudinarySettings(cleanSettings)
+                cloudinaryRepo.updateRuntimeSettings(cleanSettings)
+                _toastMessage.value = currentSupport().cloudinaryTestOkToast
+            }.onFailure { err ->
+                val detail = err.message.orEmpty().replace(Regex("[\r\n]+"), " ").trim().take(120)
+                _toastMessage.value = currentSupport().cloudinaryTestFailToast(detail.ifBlank { "Error" })
+            }
+        }
     }
 
     fun openWalletSheet() {
@@ -692,6 +1005,13 @@ class AppViewModel(
         note: String
     ) {
         if (_isSubmittingTopUp.value) return
+        val hasPending = uiState.value.topUpRequests.any {
+            it.userId == currentUserId && it.status == TopUpStatus.PENDING
+        }
+        if (hasPending) {
+            _toastMessage.value = currentSupport().receiptPendingBlockedToast
+            return
+        }
         viewModelScope.launch {
             _isSubmittingTopUp.value = true
             var receiptUrl = ""
@@ -718,10 +1038,26 @@ class AppViewModel(
                 receiptThumbBase64 = receiptThumb,
                 note = note
             )
-            _isSubmittingTopUp.value = false
             if (res.isSuccess) {
-                _toastMessage.value = currentWalletStrings().topUpSubmittedToast
+                val sp = currentSupport()
+                val noteSuffix = if (note.isNotBlank()) "\n$note" else ""
+                cloudRepo.recordReceiptSupportMessage(
+                    userName = displayName,
+                    userEmail = userEmail,
+                    bank = bank,
+                    amountKgs = amountKgs,
+                    receiptThumbBase64 = receiptThumb,
+                    summaryText = "${bank.label}: $amountKgs сом$noteSuffix\n${sp.receiptSentBannerTitle} ${sp.receiptSentBannerBody}"
+                )
+                _isSubmittingTopUp.value = false
+                _toastMessage.value = "${sp.receiptSentBannerTitle} ${sp.receiptSentBannerBody}"
+                fireLoudAlert(
+                    notificationId = ("receipt_sent_${System.currentTimeMillis() / 1000}").hashCode(),
+                    title = sp.notifReceiptSentTitle,
+                    body = sp.notifReceiptSentBody(amountKgs)
+                )
             } else {
+                _isSubmittingTopUp.value = false
                 _toastMessage.value = currentExtended().studioUploadFailed
             }
         }
@@ -842,15 +1178,12 @@ class AppViewModel(
                     _isAdminStudioOpen.value = false
                     _toastMessage.value = currentExtended().studioPublishedToast
                 } else {
-                    _toastMessage.value = currentExtended().studioUploadFailed
+                    _toastMessage.value = formatUploadError(publish.exceptionOrNull() ?: Exception("Firestore error"))
                 }
             }.onFailure { err ->
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
-                _toastMessage.value = when (err) {
-                    is CloudinaryConfigurationException -> currentExtended().studioMissingSecrets
-                    else -> currentExtended().studioUploadFailed
-                }
+                _toastMessage.value = formatUploadError(err, localPdfFile.length())
             }
         }
     }
@@ -892,6 +1225,7 @@ class AppViewModel(
                 }
             }
 
+            val tempVideoSize = tempVideo.length()
             val uploaded = cloudinaryRepo.uploadRawFile(tempVideo, mime, "mashyguu_videos") { p ->
                 _mediaUploadProgress.value = p
             }
@@ -921,15 +1255,12 @@ class AppViewModel(
                     _isAdminStudioOpen.value = false
                     _toastMessage.value = currentExtended().studioPublishedToast
                 } else {
-                    _toastMessage.value = currentExtended().studioUploadFailed
+                    _toastMessage.value = formatUploadError(publish.exceptionOrNull() ?: Exception("Firestore error"))
                 }
             }.onFailure { err ->
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
-                _toastMessage.value = when (err) {
-                    is CloudinaryConfigurationException -> currentExtended().studioMissingSecrets
-                    else -> currentExtended().studioUploadFailed
-                }
+                _toastMessage.value = formatUploadError(err, tempVideoSize)
             }
         }
     }
@@ -965,10 +1296,10 @@ class AppViewModel(
                     uploaded.onSuccess {
                         imageUrl = it.secureUrl
                         imagePublicId = it.publicId
-                    }.onFailure {
+                    }.onFailure { err ->
                         _isUploadingMedia.value = false
                         _mediaUploadProgress.value = null
-                        _toastMessage.value = currentExtended().studioUploadFailed
+                        _toastMessage.value = formatUploadError(err)
                         return@launch
                     }
                 }
@@ -1088,9 +1419,11 @@ class AppViewModel(
         }
     }
 
-    private fun videoCacheExt(videoUrl: String): String =
-        videoUrl.substringAfterLast('.', "mp4").substringBefore('?').lowercase()
-            .filter { it.isLetterOrDigit() }.ifBlank { "mp4" }
+    private fun videoCacheExt(videoUrl: String): String {
+        val candidate = videoUrl.substringBefore('?').substringAfterLast('.', "mp4").lowercase()
+            .filter { it.isLetterOrDigit() }
+        return if (candidate in ALLOWED_VIDEO_EXTENSIONS) candidate else "mp4"
+    }
 
     fun isVideoCached(videoId: String): Boolean {
         val v = uiState.value.sharedVideos.find { it.id == videoId } ?: return false
@@ -1563,9 +1896,24 @@ class AppViewModel(
         val guideId: GuideTopicId?,
         val studioOpen: Boolean,
         val studioType: UploadContentType,
+        val studioSection: Int,
         val pendingCourse: SharedCourseItem?,
         val toast: String?
     )
+
+    private data class SupportBundle(
+        val cloudinarySettings: CloudinarySettings,
+        val isTestingCloudinary: Boolean,
+        val userThread: SupportThreadItem?,
+        val allThreads: List<SupportThreadItem>,
+        val isChatOpen: Boolean,
+        val activeAdminThreadId: String?,
+        val activeMessages: List<SupportMessageItem>
+    )
+
+    companion object {
+        private val ALLOWED_VIDEO_EXTENSIONS = setOf("mp4", "webm", "mov", "mkv", "3gp", "m4v")
+    }
 
     class Factory(
         private val application: Application,

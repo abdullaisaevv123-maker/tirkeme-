@@ -59,6 +59,22 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Create .env from GitHub Secrets
+        env:
+          CLOUDINARY_CLOUD_NAME: ${{ secrets.CLOUDINARY_CLOUD_NAME }}
+          CLOUDINARY_UPLOAD_PRESET: ${{ secrets.CLOUDINARY_UPLOAD_PRESET }}
+          CLOUDINARY_API_KEY: ${{ secrets.CLOUDINARY_API_KEY }}
+        run: |
+          if [ -n "$CLOUDINARY_CLOUD_NAME" ] && [ -n "$CLOUDINARY_UPLOAD_PRESET" ]; then
+            {
+              printf 'CLOUDINARY_CLOUD_NAME=%s\n' "$CLOUDINARY_CLOUD_NAME"
+              printf 'CLOUDINARY_UPLOAD_PRESET=%s\n' "$CLOUDINARY_UPLOAD_PRESET"
+              printf 'CLOUDINARY_API_KEY=%s\n' "${CLOUDINARY_API_KEY:-MY_CLOUDINARY_API_KEY}"
+            } > .env
+          else
+            echo "::warning::Cloudinary secrets are not set; upload will remain disabled in this APK."
+          fi
+
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 

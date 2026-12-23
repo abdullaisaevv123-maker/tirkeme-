@@ -15,19 +15,21 @@ enum class AppLanguage(val code: String, val nativeLabel: String, val shortCode:
 }
 
 /**
- * 5-tab navigation requested by the user:
+ * 5-tab navigation for regular users, plus a 6th ADMIN tab for the primary admin account:
  * 1. HOME (Башкы)
  * 2. BOOK (Китеп)
  * 3. VIDEO (Видео — Shorts feed)
  * 4. TRAINING (Тренинг — Exercises + Courses + Schedule + Journal + Timer)
  * 5. PROFILE (Профиль)
+ * 6. ADMIN (Админ — Content upload, receipts, requisites, support chat, Cloudinary)
  */
 enum class AppTab(val label: String) {
     HOME("Башкы"),
     BOOK("Китеп"),
     VIDEO("Видео"),
     TRAINING("Тренинг"),
-    PROFILE("Профиль")
+    PROFILE("Профиль"),
+    ADMIN("Админ")
 }
 
 enum class UploadContentType {
@@ -186,6 +188,49 @@ data class PaymentSettings(
     val isConfigured: Boolean
         get() = mbankNumber.isNotBlank() || obankNumber.isNotBlank()
 }
+
+/**
+ * Non-secret public Cloudinary unsigned upload settings configurable by Admin directly
+ * inside the app (never stores api_secret).
+ */
+data class CloudinarySettings(
+    val cloudName: String = "",
+    val uploadPreset: String = ""
+) {
+    val isConfigured: Boolean
+        get() = cloudName.isNotBlank() &&
+            !cloudName.startsWith("MY_") &&
+            uploadPreset.isNotBlank() &&
+            !uploadPreset.startsWith("MY_")
+}
+
+enum class SupportMessageRole {
+    USER,
+    ADMIN,
+    SYSTEM
+}
+
+data class SupportThreadItem(
+    val userId: String = "",
+    val userName: String = "",
+    val userEmail: String = "",
+    val lastMessage: String = "",
+    val awaitingAdminReply: Boolean = false,
+    val hasUnreadForAdmin: Boolean = false,
+    val hasUnreadForUser: Boolean = false,
+    val lastTopUpAmountKgs: Int = 0,
+    val lastTopUpBank: String = "",
+    val updatedAtMillis: Long = 0L
+)
+
+data class SupportMessageItem(
+    val id: String = "",
+    val senderUid: String = "",
+    val senderRole: SupportMessageRole = SupportMessageRole.USER,
+    val text: String = "",
+    val receiptThumbBase64: String = "",
+    val createdAtMillis: Long = 0L
+)
 
 data class PaywallTarget(
     val itemType: UploadContentType,

@@ -1,5 +1,10 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -10,14 +15,18 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,30 +44,34 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.ADMIN_EMAIL
 import com.example.data.AppTab
 import com.example.data.BookLibraryThemes
 import com.example.data.LocalExtendedStrings
+import com.example.data.LocalSupportStrings
 import com.example.data.LocalizedContent
 import com.example.data.PurchaseItem
 import com.example.data.TopUpStatus
 import com.example.data.UploadContentType
-import com.example.ui.components.AdminUploadSheet
 import com.example.ui.components.GuideDetailSheet
 import com.example.ui.components.PurchasePaywallSheet
 import com.example.ui.components.WalletTopUpSheet
+import com.example.ui.screens.AdminStudioScreen
 import com.example.ui.screens.BookLibraryScreen
 import com.example.ui.screens.BookReaderScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PdfReaderScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.SupportChatScreen
 import com.example.ui.screens.TimerScreen
 import com.example.ui.screens.TrainingScreen
 import com.example.ui.screens.VideoShortsScreen
@@ -74,8 +87,26 @@ fun MashyguuApp(
     val timerState by viewModel.timerState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val ex = LocalExtendedStrings.current
+    val sp = LocalSupportStrings.current
+    val context = LocalContext.current
 
     val isAdmin = remember(userEmail) { userEmail.equals(ADMIN_EMAIL, ignoreCase = true) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Graceful no-op if denied; in-app chime & banner still work */ }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     LaunchedEffect(uiState.toastMessage) {
         val msg = uiState.toastMessage ?: return@LaunchedEffect
@@ -133,7 +164,18 @@ fun MashyguuApp(
         uiState.openPdfId?.let { id -> uiState.userPdfs.find { it.id == id } }
     }
 
-    val isFullScreenOverlay = openPdf != null || openChapter != null || uiState.isTimerOpen
+    val visibleTabs = remember(isAdmin) {
+        if (isAdmin) AppTab.entries else AppTab.entries.filter { it != AppTab.ADMIN }
+    }
+    val adminBadgeCount = remember(uiState.topUpRequests, uiState.supportThreads, isAdmin) {
+        if (!isAdmin) 0
+        else pendingTopUpCount + uiState.supportThreads.count { it.hasUnreadForAdmin || it.awaitingAdminReply }
+    }
+    val activeAdminSupportThread = remember(uiState.activeAdminSupportThreadId, uiState.supportThreads) {
+        uiState.activeAdminSupportThreadId?.let { id -> uiState.supportThreads.find { it.userId == id } }
+    }
+
+    val isFullScreenOverlay = openPdf != null || openChapter != null || uiState.isTimerOpen || uiState.isSupportChatOpen
 
     Box(modifier = Modifier.fillMaxSize()) {
         when {
@@ -183,6 +225,15 @@ fun MashyguuApp(
                 )
             }
 
+            uiState.isSupportChatOpen -> {
+                SupportChatScreen(
+                    thread = uiState.userSupportThread,
+                    messages = uiState.activeSupportMessages,
+                    onSendMessage = { viewModel.sendUserSupportMessage(it) },
+                    onBack = { viewModel.closeSupportChat() }
+                )
+            }
+
             else -> {
                 Scaffold(
                     contentWindowInsets = WindowInsets.safeDrawing,
@@ -192,7 +243,7 @@ fun MashyguuApp(
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.onSurface
                         ) {
-                            AppTab.entries.forEach { tab ->
+                            visibleTabs.forEach { tab ->
                                 val selected = uiState.activeTab == tab
                                 val label = when (tab) {
                                     AppTab.HOME -> ex.tabHome
@@ -200,6 +251,7 @@ fun MashyguuApp(
                                     AppTab.VIDEO -> ex.tabVideo
                                     AppTab.TRAINING -> ex.tabTraining
                                     AppTab.PROFILE -> ex.tabProfile
+                                    AppTab.ADMIN -> sp.tabAdmin
                                 }
                                 val icon = when (tab) {
                                     AppTab.HOME -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
@@ -207,15 +259,30 @@ fun MashyguuApp(
                                     AppTab.VIDEO -> if (selected) Icons.Filled.PlayCircle else Icons.Outlined.PlayCircle
                                     AppTab.TRAINING -> if (selected) Icons.Filled.FitnessCenter else Icons.Outlined.FitnessCenter
                                     AppTab.PROFILE -> if (selected) Icons.Filled.Person else Icons.Outlined.Person
+                                    AppTab.ADMIN -> if (selected) Icons.Filled.AdminPanelSettings else Icons.Outlined.AdminPanelSettings
                                 }
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = { viewModel.selectTab(tab) },
-                                    icon = { Icon(icon, contentDescription = label) },
+                                    icon = {
+                                        if (tab == AppTab.ADMIN && adminBadgeCount > 0) {
+                                            BadgedBox(
+                                                badge = {
+                                                    Badge {
+                                                        Text(adminBadgeCount.coerceAtMost(99).toString())
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(icon, contentDescription = label)
+                                            }
+                                        } else {
+                                            Icon(icon, contentDescription = label)
+                                        }
+                                    },
                                     label = {
                                         Text(
                                             text = label,
-                                            fontSize = 11.sp,
+                                            fontSize = if (isAdmin) 10.sp else 11.sp,
                                             maxLines = 1,
                                             softWrap = false,
                                             overflow = TextOverflow.Ellipsis,
@@ -271,12 +338,9 @@ fun MashyguuApp(
                                 visibleSharedPdfs = visiblePdfs,
                                 thumbFileProvider = { viewModel.getPdfThumbFile(it) },
                                 isSharedCached = { viewModel.isSharedPdfCached(it) },
-                                onOpenAdminPdfUpload = { viewModel.openAdminStudio(UploadContentType.PDF) },
-                                onImportPrivatePdf = { viewModel.importPrivatePdf(it) },
+                                onOpenAdminPdfUpload = { viewModel.openAdminStudio(UploadContentType.PDF, initialSection = 0) },
                                 onOpenSharedPdf = { viewModel.openSharedPdf(it) },
                                 onDeleteSharedPdf = { viewModel.deleteSharedPdf(it) },
-                                onOpenPdf = { viewModel.openPdf(it) },
-                                onDeletePdf = { viewModel.deletePdf(it) },
                                 onSearchChange = { viewModel.updateSearchQuery(it) },
                                 onFilterChange = { viewModel.toggleBookmarksFilter(it) },
                                 onOpenChapter = { viewModel.openChapter(it) },
@@ -323,7 +387,10 @@ fun MashyguuApp(
                                 isAdmin = isAdmin,
                                 balanceKgs = uiState.wallet.balanceKgs,
                                 pendingTopUpCount = pendingTopUpCount,
+                                supportAwaitingAdmin = uiState.userSupportThread?.awaitingAdminReply == true,
+                                supportHasNewReply = uiState.userSupportThread?.hasUnreadForUser == true,
                                 onOpenWallet = { viewModel.openWalletSheet() },
+                                onOpenSupport = { viewModel.openSupportChat() },
                                 onSaveProfile = { name, age, country, region, city, address ->
                                     viewModel.updateProfile(name, age, country, region, city, address)
                                 },
@@ -331,11 +398,55 @@ fun MashyguuApp(
                                 onThemeChange = { viewModel.setThemeMode(it) },
                                 onSoundChange = { viewModel.setSoundEnabled(it) },
                                 onVibrationChange = { viewModel.setVibrationEnabled(it) },
-                                onOpenAdminStudio = { viewModel.openAdminStudio(UploadContentType.PDF) },
+                                onOpenAdminStudio = { viewModel.openAdminStudio(UploadContentType.PDF, initialSection = 0) },
                                 onResetData = { viewModel.resetAllData() },
                                 onSignOut = onSignOut,
                                 contentPadding = innerPadding
                             )
+
+                            AppTab.ADMIN -> {
+                                if (isAdmin) {
+                                    AdminStudioScreen(
+                                        initialSection = uiState.adminStudioInitialSection,
+                                        initialUploadType = uiState.adminStudioInitialType,
+                                        defaultLanguage = lang,
+                                        isCloudinaryConfigured = uiState.isCloudinaryConfigured,
+                                        cloudinarySettings = uiState.cloudinarySettings,
+                                        isTestingCloudinary = uiState.isTestingCloudinary,
+                                        uploadProgress = uiState.mediaUploadProgress,
+                                        isUploading = uiState.isUploadingMedia,
+                                        allPdfs = uiState.sharedPdfs,
+                                        allVideos = uiState.sharedVideos,
+                                        allCourses = uiState.sharedCourses,
+                                        paymentSettings = uiState.paymentSettings,
+                                        topUpRequests = uiState.topUpRequests,
+                                        supportThreads = uiState.supportThreads,
+                                        activeSupportThread = activeAdminSupportThread,
+                                        activeSupportMessages = uiState.activeSupportMessages,
+                                        onInspectMedia = { viewModel.inspectMediaUri(it) },
+                                        onSaveCloudinarySettings = { viewModel.saveCloudinarySettings(it) },
+                                        onTestCloudinary = { viewModel.testCloudinaryConnection(it) },
+                                        onPublishPdf = { pdfUri, imageUri, title, desc, preview, price, targetLang, adult ->
+                                            viewModel.publishAdminPdf(pdfUri, imageUri, title, desc, preview, price, targetLang, adult)
+                                        },
+                                        onPublishVideo = { videoUri, imageUri, title, desc, preview, price, targetLang, adult ->
+                                            viewModel.publishAdminVideo(videoUri, imageUri, title, desc, preview, price, targetLang, adult)
+                                        },
+                                        onPublishCourse = { imageUri, title, summary, preview, price, instr, cat, dur, targetLang, adult ->
+                                            viewModel.publishAdminCourse(imageUri, title, summary, preview, price, instr, cat, dur, targetLang, adult)
+                                        },
+                                        onDeletePdf = { viewModel.deleteSharedPdf(it) },
+                                        onDeleteVideo = { viewModel.deleteSharedVideo(it) },
+                                        onDeleteCourse = { viewModel.deleteSharedCourse(it) },
+                                        onSavePaymentSettings = { viewModel.savePaymentSettings(it) },
+                                        onApproveTopUp = { viewModel.approveTopUpRequest(it) },
+                                        onRejectTopUp = { viewModel.rejectTopUpRequest(it) },
+                                        onSelectSupportThread = { viewModel.selectAdminSupportThread(it) },
+                                        onSendAdminReply = { thread, text -> viewModel.sendAdminSupportReply(thread, text) },
+                                        contentPadding = innerPadding
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -371,6 +482,10 @@ fun MashyguuApp(
                 onSubmitRequest = { bank, amount, phone, receiptUri, note ->
                     viewModel.submitTopUpRequest(bank, amount, phone, receiptUri, note)
                 },
+                onOpenSupport = {
+                    viewModel.closeWalletSheet()
+                    viewModel.openSupportChat()
+                },
                 onDismiss = { viewModel.closeWalletSheet() }
             )
         }
@@ -383,38 +498,6 @@ fun MashyguuApp(
                 onBuy = { viewModel.confirmPurchase() },
                 onOpenTopUp = { viewModel.openTopUpFromPaywall() },
                 onDismiss = { viewModel.closePaywall() }
-            )
-        }
-
-        if (uiState.isAdminStudioOpen && isAdmin) {
-            AdminUploadSheet(
-                initialType = uiState.adminStudioInitialType,
-                defaultLanguage = lang,
-                isCloudinaryConfigured = uiState.isCloudinaryConfigured,
-                uploadProgress = uiState.mediaUploadProgress,
-                isUploading = uiState.isUploadingMedia,
-                allPdfs = uiState.sharedPdfs,
-                allVideos = uiState.sharedVideos,
-                allCourses = uiState.sharedCourses,
-                paymentSettings = uiState.paymentSettings,
-                topUpRequests = uiState.topUpRequests,
-                onInspectMedia = { viewModel.inspectMediaUri(it) },
-                onPublishPdf = { pdfUri, imageUri, title, desc, preview, price, targetLang, adult ->
-                    viewModel.publishAdminPdf(pdfUri, imageUri, title, desc, preview, price, targetLang, adult)
-                },
-                onPublishVideo = { videoUri, imageUri, title, desc, preview, price, targetLang, adult ->
-                    viewModel.publishAdminVideo(videoUri, imageUri, title, desc, preview, price, targetLang, adult)
-                },
-                onPublishCourse = { imageUri, title, summary, preview, price, instr, cat, dur, targetLang, adult ->
-                    viewModel.publishAdminCourse(imageUri, title, summary, preview, price, instr, cat, dur, targetLang, adult)
-                },
-                onDeletePdf = { viewModel.deleteSharedPdf(it) },
-                onDeleteVideo = { viewModel.deleteSharedVideo(it) },
-                onDeleteCourse = { viewModel.deleteSharedCourse(it) },
-                onSavePaymentSettings = { viewModel.savePaymentSettings(it) },
-                onApproveTopUp = { viewModel.approveTopUpRequest(it) },
-                onRejectTopUp = { viewModel.rejectTopUpRequest(it) },
-                onDismiss = { viewModel.closeAdminStudio() }
             )
         }
     }

@@ -32,9 +32,11 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -69,6 +71,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.LocalAppStrings
+import com.example.data.LocalSupportStrings
 import com.example.data.LocalWalletStrings
 import com.example.data.PaymentSettings
 import com.example.data.PaywallTarget
@@ -91,11 +94,14 @@ fun WalletTopUpSheet(
         receiptUri: Uri?,
         note: String
     ) -> Unit,
+    onOpenSupport: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val s = LocalAppStrings.current
     val w = LocalWalletStrings.current
+    val sp = LocalSupportStrings.current
     val context = LocalContext.current
+    val hasPendingRequest = remember(myRequests) { myRequests.any { it.status == TopUpStatus.PENDING } }
 
     var selectedBank by remember { mutableStateOf(TopUpBank.MBANK) }
     var amountText by remember { mutableStateOf("250") }
@@ -169,6 +175,53 @@ fun WalletTopUpSheet(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null)
+                        }
+                    }
+                }
+            }
+
+            if (hasPendingRequest) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.HourglassTop,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                sp.receiptSentBannerTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        Text(
+                            sp.receiptSentBannerBody,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenSupport()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                        ) {
+                            Icon(Icons.Outlined.SupportAgent, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(sp.receiptGoToSupportBtn, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -319,13 +372,15 @@ fun WalletTopUpSheet(
             Button(
                 onClick = {
                     val amount = amountText.toIntOrNull() ?: 0
-                    if (amount < 10 || amount > 1_000_000) {
+                    if (hasPendingRequest) {
+                        validationError = sp.receiptPendingBlockedToast
+                    } else if (amount < 10 || amount > 1_000_000) {
                         validationError = w.topUpInvalidAmount
                     } else {
                         onSubmitRequest(selectedBank, amount, senderPhone.trim(), receiptUri, note.trim())
                     }
                 },
-                enabled = !isSubmitting,
+                enabled = !isSubmitting && !hasPendingRequest,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()

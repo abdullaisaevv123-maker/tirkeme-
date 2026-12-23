@@ -16,6 +16,7 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -56,11 +57,32 @@ class CloudinaryPdfRepository(
         .writeTimeout(240, TimeUnit.SECONDS)
         .build()
 
+    @Volatile
+    private var runtimeSettings: CloudinarySettings = CloudinarySettings()
+
+    fun updateRuntimeSettings(settings: CloudinarySettings) {
+        runtimeSettings = settings
+    }
+
+    val effectiveCloudName: String
+        get() {
+            val fromCloud = runtimeSettings.cloudName.trim()
+            if (fromCloud.isNotBlank() && CLOUD_NAME_REGEX.matches(fromCloud)) return fromCloud
+            return runCatching { BuildConfig.CLOUDINARY_CLOUD_NAME.trim() }.getOrDefault("")
+        }
+
+    val effectiveUploadPreset: String
+        get() {
+            val fromCloud = runtimeSettings.uploadPreset.trim()
+            if (fromCloud.isNotBlank()) return fromCloud
+            return runCatching { BuildConfig.CLOUDINARY_UPLOAD_PRESET.trim() }.getOrDefault("")
+        }
+
     private val cloudName: String
-        get() = runCatching { BuildConfig.CLOUDINARY_CLOUD_NAME.trim() }.getOrDefault("")
+        get() = effectiveCloudName
 
     private val uploadPreset: String
-        get() = runCatching { BuildConfig.CLOUDINARY_UPLOAD_PRESET.trim() }.getOrDefault("")
+        get() = effectiveUploadPreset
 
     val isConfigured: Boolean
         get() = runCatching {
@@ -70,6 +92,44 @@ class CloudinaryPdfRepository(
                 uploadPreset.isNotBlank() &&
                 !uploadPreset.startsWith("MY_")
         }.getOrDefault(false)
+
+    suspend fun testConnection(settings: CloudinarySettings? = null): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val targetCloud = (settings?.cloudName ?: effectiveCloudName).trim()
+                val targetPreset = (settings?.uploadPreset ?: effectiveUploadPreset).trim()
+                require(targetCloud.isNotBlank() && CLOUD_NAME_REGEX.matches(targetCloud)) {
+                    "Invalid Cloud Name"
+                }
+                require(targetPreset.isNotBlank() && !targetPreset.startsWith("MY_")) {
+                    "Invalid Upload Preset"
+                }
+                val endpoint = "https://api.cloudinary.com/v1_1/$targetCloud/raw/upload"
+                val probeBytes = "mashyguu-check".toByteArray(Charsets.UTF_8)
+                val probeBody = probeBytes.toRequestBody("text/plain".toMediaType())
+                val multipart = MultipartBody.Builder()
+                    .setType(MultipartBody.FORM)
+                    .addFormDataPart("upload_preset", targetPreset)
+                    .addFormDataPart("folder", "mashyguu_checks")
+                    .addFormDataPart("file", "ping.txt", probeBody)
+                    .build()
+                val request = Request.Builder().url(endpoint).post(multipart).build()
+                client.newCall(request).execute().use { response ->
+                    val rawBody = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val errMsg = runCatching {
+                            JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
+                        }.getOrDefault("")
+                        throw IOException(errMsg.ifBlank { "HTTP ${response.code}" })
+                    }
+                    val json = JSONObject(rawBody)
+                    val secureUrl = json.optString("secure_url")
+                    if (!isAllowedCloudinaryRawUrl(secureUrl)) {
+                        throw IOException("Unexpected response URL")
+                    }
+                }
+            }
+        }
 
     fun isAllowedCloudinaryRawUrl(urlString: String): Boolean {
         val url = urlString.toHttpUrlOrNull() ?: return false

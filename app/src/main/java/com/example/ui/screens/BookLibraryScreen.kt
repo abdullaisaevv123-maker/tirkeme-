@@ -4,8 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -76,6 +74,7 @@ import com.example.data.BookChapter
 import com.example.data.BookLibraryThemes
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
+import com.example.data.LocalSupportStrings
 import com.example.data.LocalWalletStrings
 import com.example.data.PurchaseItem
 import com.example.data.ReadingProgressItem
@@ -98,11 +97,8 @@ fun BookLibraryScreen(
     thumbFileProvider: (String) -> File?,
     isSharedCached: (String) -> Boolean,
     onOpenAdminPdfUpload: () -> Unit,
-    onImportPrivatePdf: (Uri) -> Unit,
     onOpenSharedPdf: (SharedPdfItem) -> Unit,
     onDeleteSharedPdf: (SharedPdfItem) -> Unit,
-    onOpenPdf: (String) -> Unit,
-    onDeletePdf: (UserPdfEntity) -> Unit,
     onSearchChange: (String) -> Unit,
     onFilterChange: (Boolean) -> Unit,
     onOpenChapter: (String) -> Unit,
@@ -111,19 +107,10 @@ fun BookLibraryScreen(
 ) {
     val s = LocalAppStrings.current
     val ex = LocalExtendedStrings.current
+    val sp = LocalSupportStrings.current
 
-    var pdfPendingDelete by remember { mutableStateOf<UserPdfEntity?>(null) }
     var sharedPendingDelete by remember { mutableStateOf<SharedPdfItem?>(null) }
 
-    val privatePdfPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) onImportPrivatePdf(uri)
-    }
-
-    val privateLocalPdfs = remember(uiState.userPdfs) {
-        uiState.userPdfs.filterNot { it.id.startsWith("cloud_") }
-    }
     val cachedSharedProgress = remember(uiState.userPdfs) {
         uiState.userPdfs.filter { it.id.startsWith("cloud_") }.associateBy { it.id.removePrefix("cloud_") }
     }
@@ -319,39 +306,14 @@ fun BookLibraryScreen(
             }
         }
 
-        // Private On-Device PDFs
-        item {
-            Spacer(Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(s.pdfSectionTitle, style = MaterialTheme.typography.titleLarge)
-                    Text(s.pdfSectionSubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                OutlinedButton(
-                    onClick = { privatePdfPicker.launch(arrayOf("application/pdf")) },
-                    enabled = !uiState.isImportingPdf,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.testTag("pdf_private_upload_button")
-                ) {
-                    Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(s.addBtn)
-                }
-            }
-        }
-
-        if (privateLocalPdfs.isNotEmpty()) {
-            items(privateLocalPdfs, key = { "pdf_${it.id}" }) { pdf ->
-                val thumbFile = remember(pdf.id, pdf.thumbFileName) { thumbFileProvider(pdf.thumbFileName) }
-                PdfBookCard(
-                    pdf = pdf,
-                    thumbFile = thumbFile,
-                    onOpen = { onOpenPdf(pdf.id) },
-                    onDeleteRequest = { pdfPendingDelete = pdf }
+        // Admin-only publishing note (private "Менин PDFим" section removed)
+        if (!isAdmin) {
+            item {
+                Text(
+                    sp.bookAdminOnlyNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
                 )
             }
         }
@@ -487,23 +449,6 @@ fun BookLibraryScreen(
                 )
             }
         }
-    }
-
-    pdfPendingDelete?.let { pdf ->
-        AlertDialog(
-            onDismissRequest = { pdfPendingDelete = null },
-            title = { Text(s.pdfDeleteTitle) },
-            text = { Text(s.pdfDeleteBody(pdf.title)) },
-            confirmButton = {
-                Button(
-                    onClick = { onDeletePdf(pdf); pdfPendingDelete = null },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text(s.delete) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pdfPendingDelete = null }) { Text(s.cancel) }
-            }
-        )
     }
 
     sharedPendingDelete?.let { shared ->
@@ -656,70 +601,6 @@ private fun SharedPdfBookCard(
                 }
             } else {
                 Spacer(Modifier.width(8.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun PdfBookCard(
-    pdf: UserPdfEntity,
-    thumbFile: File?,
-    onOpen: () -> Unit,
-    onDeleteRequest: () -> Unit
-) {
-    val s = LocalAppStrings.current
-    val thumbBitmap by produceState<Bitmap?>(initialValue = null, key1 = thumbFile?.absolutePath) {
-        value = if (thumbFile != null && thumbFile.exists()) {
-            withContext(Dispatchers.IO) {
-                runCatching { BitmapFactory.decodeFile(thumbFile.absolutePath) }.getOrNull()
-            }
-        } else null
-    }
-    val safeTotal = pdf.pageCount.coerceAtLeast(1)
-    val readFraction = ((pdf.currentPage + 1).toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f)
-
-    Card(
-        onClick = onOpen,
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.width(56.dp).height(74.dp)
-            ) {
-                val bmp = thumbBitmap
-                if (bmp != null && !bmp.isRecycled) {
-                    Image(bitmap = bmp.asImageBitmap(), contentDescription = pdf.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.PictureAsPdf, null, tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(pdf.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(4.dp))
-                PillBadge(text = s.pdfPagesProgress(pdf.currentPage, safeTotal))
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    progress = { readFraction },
-                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
-                    strokeCap = StrokeCap.Round
-                )
-            }
-            IconButton(onClick = onDeleteRequest) {
-                Icon(Icons.Outlined.DeleteOutline, contentDescription = s.delete, tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f))
             }
         }
     }

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AppLanguage
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
+import com.example.data.LocalSupportStrings
 import com.example.data.LocalWalletStrings
 import com.example.ui.MainUiState
 import com.example.ui.components.PillBadge
@@ -70,7 +72,10 @@ fun ProfileScreen(
     isAdmin: Boolean,
     balanceKgs: Long,
     pendingTopUpCount: Int,
+    supportAwaitingAdmin: Boolean,
+    supportHasNewReply: Boolean,
     onOpenWallet: () -> Unit,
+    onOpenSupport: () -> Unit,
     onSaveProfile: (
         displayName: String,
         age: Int,
@@ -91,6 +96,7 @@ fun ProfileScreen(
     val s = LocalAppStrings.current
     val ex = LocalExtendedStrings.current
     val w = LocalWalletStrings.current
+    val sp = LocalSupportStrings.current
     val prefs = uiState.prefs
 
     var showEditDialog by remember { mutableStateOf(false) }
@@ -174,6 +180,76 @@ fun ProfileScreen(
                     ) {
                         Text(w.walletTopUpBtn, fontWeight = FontWeight.Bold)
                     }
+                }
+            }
+        }
+
+        // Tech Support (Поддержка) Card
+        item {
+            Card(
+                onClick = onOpenSupport,
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(
+                    1.dp,
+                    if (supportHasNewReply || supportAwaitingAdmin) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                    else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_support_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Outlined.SupportAgent,
+                                contentDescription = sp.supportCardTitle,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            sp.supportCardTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            sp.supportCardSub,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    PillBadge(
+                        text = when {
+                            supportHasNewReply -> sp.supportStatusNewReply
+                            supportAwaitingAdmin -> sp.supportStatusWaiting
+                            else -> sp.supportStatusReady
+                        },
+                        containerColor = when {
+                            supportHasNewReply -> MaterialTheme.colorScheme.primary
+                            supportAwaitingAdmin -> MaterialTheme.colorScheme.secondaryContainer
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        contentColor = when {
+                            supportHasNewReply -> MaterialTheme.colorScheme.onPrimary
+                            supportAwaitingAdmin -> MaterialTheme.colorScheme.onSecondaryContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
                 }
             }
         }
