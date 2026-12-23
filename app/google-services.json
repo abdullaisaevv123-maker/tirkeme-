@@ -1,0 +1,124 @@
+{
+  "project_info": {
+    "project_number": "443969458377",
+    "project_id": "gen-lang-client-0114041692",
+    "storage_bucket": "gen-lang-client-0114041692.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:443969458377:android:97c9e40651c6aa3c66fd18",
+        "android_client_info": {
+          "package_name": "com.aistudio.mashyguu.kqztvn"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "443969458377-2s3stk175htenp6ifqvuhqq1nqco1t1f.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.mashyguu.kqztvn",
+            "certificate_hash": "e4115a80ab5de6bd8cc493d949f5007c48669991"
+          }
+        },
+        {
+          "client_id": "443969458377-9nh5213lq5pr0j8vu3e9fg0uh5l1qq9k.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.mashyguu.kqztvn",
+            "certificate_hash": "651961d672f4ab2d447c22b71db26643b34cdbfd"
+          }
+        },
+        {
+          "client_id": "443969458377-msq5mgno3oa3b94cr1o731goedqf71ie.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.mashyguu.kqztvn",
+            "certificate_hash": "07bbd1051b3bcc3283191a4f97b7b05f22945577"
+          }
+        },
+        {
+          "client_id": "443969458377-qbsdkeorhe5hf5cagh146mnqocqipp6s.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.mashyguu.kqztvn",
+            "certificate_hash": "ca03b7892d3c413fd9dea2684a977b77104b63db"
+          }
+        },
+        {
+          "client_id": "443969458377-jadn4otoatkau0v8tq4s5gpbmn6aao71.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDH9XhXz7UChvfNaCoobckYR3nG5fp8k0A"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "443969458377-jadn4otoatkau0v8tq4s5gpbmn6aao71.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:443969458377:android:df9cad7273e9226166fd18",
+        "android_client_info": {
+          "package_name": "com.aistudio.mashyguu.sqrhon"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "443969458377-0qcfvr1pc9setf2d6if0bqok1fnmnin2.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.mashyguu.sqrhon",
+            "certificate_hash": "18c8a18682e402b3838287ef3e81a07b511eafe2"
+          }
+        },
+        {
+          "client_id": "443969458377-ab9bmq34fojb0p9i27j3bh0lh2rggmag.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.mashyguu.sqrhon",
+            "certificate_hash": "07bbd1051b3bcc3283191a4f97b7b05f22945577"
+          }
+        },
+        {
+          "client_id": "443969458377-f52p5e03ponuj42huunr1c2qqvqch6k6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.mashyguu.sqrhon",
+            "certificate_hash": "2337c8a4014b5242ef3821941611ba414c66992c"
+          }
+        },
+        {
+          "client_id": "443969458377-jadn4otoatkau0v8tq4s5gpbmn6aao71.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDH9XhXz7UChvfNaCoobckYR3nG5fp8k0A"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "443969458377-jadn4otoatkau0v8tq4s5gpbmn6aao71.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
