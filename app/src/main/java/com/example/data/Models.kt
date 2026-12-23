@@ -232,6 +232,21 @@ data class SupportMessageItem(
     val createdAtMillis: Long = 0L
 )
 
+data class NewsItem(
+    val id: String = "",
+    val title: String = "",
+    val summary: String = "",
+    val body: String = "",
+    val category: String = "ANNOUNCEMENT",
+    val language: String = "ALL", // "ALL", "KY", "RU", "UZ"
+    val isPinned: Boolean = false,
+    val coverImageUrl: String = "",
+    val coverThumbBase64: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val createdAtMillis: Long = 0L
+)
+
 data class PaywallTarget(
     val itemType: UploadContentType,
     val itemId: String,

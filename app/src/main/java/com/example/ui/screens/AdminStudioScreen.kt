@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
@@ -87,8 +89,10 @@ import com.example.data.AppLanguage
 import com.example.data.CloudinarySettings
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
+import com.example.data.LocalNewsStrings
 import com.example.data.LocalSupportStrings
 import com.example.data.LocalWalletStrings
+import com.example.data.NewsItem
 import com.example.data.PaymentSettings
 import com.example.data.SelectedMediaInfo
 import com.example.data.SharedCourseItem
@@ -99,6 +103,7 @@ import com.example.data.SupportThreadItem
 import com.example.data.TopUpRequestItem
 import com.example.data.TopUpStatus
 import com.example.data.UploadContentType
+import com.example.ui.components.AdminNewsSection
 import com.example.ui.components.PillBadge
 import kotlinx.coroutines.launch
 
@@ -128,6 +133,8 @@ fun AdminStudioScreen(
     supportThreads: List<SupportThreadItem>,
     activeSupportThread: SupportThreadItem?,
     activeSupportMessages: List<SupportMessageItem>,
+    newsList: List<NewsItem> = emptyList(),
+    isPublishingNews: Boolean = false,
     onInspectMedia: suspend (Uri) -> Result<SelectedMediaInfo>,
     onSaveCloudinarySettings: (CloudinarySettings) -> Unit,
     onTestCloudinary: (CloudinarySettings) -> Unit,
@@ -171,12 +178,23 @@ fun AdminStudioScreen(
     onRejectTopUp: (TopUpRequestItem) -> Unit,
     onSelectSupportThread: (SupportThreadItem?) -> Unit,
     onSendAdminReply: (SupportThreadItem, String) -> Unit,
+    onPublishNews: (
+        title: String,
+        summary: String,
+        body: String,
+        category: String,
+        language: String,
+        isPinned: Boolean,
+        imageUri: Uri?
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onDeleteNews: (NewsItem) -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val s = LocalAppStrings.current
     val ex = LocalExtendedStrings.current
     val w = LocalWalletStrings.current
     val sp = LocalSupportStrings.current
+    val ns = LocalNewsStrings.current
     val scope = rememberCoroutineScope()
 
     var section by remember(initialSection) { mutableIntStateOf(initialSection) }
@@ -356,96 +374,137 @@ fun AdminStudioScreen(
         return
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 12.dp,
-            bottom = contentPadding.calculateBottomPadding() + 28.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .background(MaterialTheme.colorScheme.background)
+            .padding(
+                top = contentPadding.calculateTopPadding() + 12.dp,
+                bottom = contentPadding.calculateBottomPadding()
+            )
     ) {
-        item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 16.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.size(44.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Outlined.AdminPanelSettings,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        ex.studioTitle,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        ex.studioSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Outlined.AdminPanelSettings,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    ex.studioTitle,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    ex.studioSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
-        // 4-segment Admin navigation
-        item {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
+        Spacer(Modifier.height(10.dp))
+
+        // Clean scrollable 5-section Admin tab bar (Upload / Manage / Receipts / Support / News)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(bottom = 8.dp)
+        ) {
+            item {
+                FilterChip(
                     selected = section == 0,
                     onClick = { section = 0 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 4),
-                    icon = {}
-                ) { Text(ex.studioUploadTab, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                SegmentedButton(
+                    label = { Text(ex.studioUploadTab, maxLines = 1) },
+                    modifier = Modifier.testTag("admin_tab_upload")
+                )
+            }
+            item {
+                FilterChip(
                     selected = section == 1,
                     onClick = { section = 1 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 4),
-                    icon = {}
-                ) { Text("${allPdfs.size + allVideos.size + allCourses.size}", maxLines = 1) }
-                SegmentedButton(
+                    label = { Text("${allPdfs.size + allVideos.size + allCourses.size}", maxLines = 1) },
+                    modifier = Modifier.testTag("admin_tab_manage")
+                )
+            }
+            item {
+                FilterChip(
                     selected = section == 2,
                     onClick = { section = 2 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 4),
-                    icon = {},
+                    label = {
+                        Text(
+                            if (pendingReceiptsCount > 0) "${sp.adminReceiptsTab} ($pendingReceiptsCount)"
+                            else sp.adminReceiptsTab,
+                            maxLines = 1
+                        )
+                    },
                     modifier = Modifier.testTag("admin_tab_receipts")
-                ) {
-                    Text(
-                        if (pendingReceiptsCount > 0) "${sp.adminReceiptsTab} ($pendingReceiptsCount)"
-                        else sp.adminReceiptsTab,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                SegmentedButton(
+                )
+            }
+            item {
+                FilterChip(
                     selected = section == 3,
                     onClick = { section = 3 },
-                    shape = SegmentedButtonDefaults.itemShape(index = 3, count = 4),
-                    icon = {},
+                    label = {
+                        Text(
+                            if (pendingSupportCount > 0) "${sp.adminSupportTab} ($pendingSupportCount)"
+                            else sp.adminSupportTab,
+                            maxLines = 1
+                        )
+                    },
                     modifier = Modifier.testTag("admin_tab_support")
-                ) {
-                    Text(
-                        if (pendingSupportCount > 0) "${sp.adminSupportTab} ($pendingSupportCount)"
-                        else sp.adminSupportTab,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                )
+            }
+            item {
+                FilterChip(
+                    selected = section == 4,
+                    onClick = { section = 4 },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.Campaign,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            if (newsList.isNotEmpty()) "${ns.adminTabLabel} (${newsList.size})"
+                            else ns.adminTabLabel,
+                            maxLines = 1
+                        )
+                    },
+                    modifier = Modifier.testTag("admin_tab_news")
+                )
             }
         }
+
+        if (section == 4) {
+            AdminNewsSection(
+                newsList = newsList,
+                isPublishing = isPublishingNews,
+                onPublishNews = onPublishNews,
+                onDeleteNews = onDeleteNews
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
 
         when (section) {
             // ---------- 0. UPLOAD + LIVE CLOUDINARY CONFIG ----------
@@ -947,6 +1006,7 @@ fun AdminStudioScreen(
             }
         }
     }
+    }
 
     previewReceiptBase64?.let { b64 ->
         val bmp by rememberBase64Bitmap(b64)
@@ -968,6 +1028,7 @@ fun AdminStudioScreen(
                 TextButton(onClick = { previewReceiptBase64 = null }) { Text(s.close) }
             }
         )
+    }
     }
 }
 

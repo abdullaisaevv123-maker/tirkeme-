@@ -62,6 +62,8 @@ import com.example.data.LocalSupportStrings
 import com.example.data.LocalWalletStrings
 import com.example.ui.MainUiState
 import com.example.ui.components.PillBadge
+import androidx.compose.material.icons.outlined.Campaign
+import com.example.data.LocalNewsStrings
 import com.example.ui.theme.ThemeMode
 
 @Composable
@@ -74,8 +76,10 @@ fun ProfileScreen(
     pendingTopUpCount: Int,
     supportAwaitingAdmin: Boolean,
     supportHasNewReply: Boolean,
+    hasUnreadNews: Boolean = false,
     onOpenWallet: () -> Unit,
     onOpenSupport: () -> Unit,
+    onOpenNews: () -> Unit = {},
     onSaveProfile: (
         displayName: String,
         age: Int,
@@ -97,6 +101,7 @@ fun ProfileScreen(
     val ex = LocalExtendedStrings.current
     val w = LocalWalletStrings.current
     val sp = LocalSupportStrings.current
+    val ns = LocalNewsStrings.current
     val prefs = uiState.prefs
 
     var showEditDialog by remember { mutableStateOf(false) }
@@ -179,6 +184,66 @@ fun ProfileScreen(
                             .testTag("profile_wallet_topup_button")
                     ) {
                         Text(w.walletTopUpBtn, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // News & Announcements (Жаңылыктар / Новости) Card
+        item {
+            Card(
+                onClick = onOpenNews,
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(
+                    1.dp,
+                    if (hasUnreadNews) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                    else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_news_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Outlined.Campaign,
+                                contentDescription = ns.cardTitle,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            ns.cardTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            ns.cardSub,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (hasUnreadNews) {
+                        PillBadge(
+                            text = ns.badgeNew,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
                     }
                 }
             }

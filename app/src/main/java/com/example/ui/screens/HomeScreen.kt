@@ -67,10 +67,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import androidx.compose.material.icons.outlined.Campaign
 import com.example.data.AppTab
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
+import com.example.data.LocalNewsStrings
 import com.example.data.LocalWalletStrings
+import com.example.data.NewsItem
 import com.example.data.ProgramContent
 import com.example.data.PurchaseItem
 import com.example.data.SharedCourseItem
@@ -93,8 +96,11 @@ fun HomeScreen(
     visiblePdfs: List<SharedPdfItem>,
     visibleVideos: List<SharedVideoItem>,
     visibleCourses: List<SharedCourseItem>,
+    latestNews: NewsItem? = null,
+    hasUnreadNews: Boolean = false,
     onSelectTab: (AppTab) -> Unit,
     onOpenWallet: () -> Unit,
+    onOpenNews: () -> Unit = {},
     onStartFullSession: () -> Unit,
     onOpenBreathing: () -> Unit,
     onOpenSharedPdf: (SharedPdfItem) -> Unit,
@@ -107,6 +113,7 @@ fun HomeScreen(
     val s = LocalAppStrings.current
     val ex = LocalExtendedStrings.current
     val w = LocalWalletStrings.current
+    val ns = LocalNewsStrings.current
     val completedCount = uiState.completedDayKeys.size
     val totalDays = ProgramContent.TOTAL_SCHEDULED_DAYS
     val overallProgress = (completedCount.toFloat() / totalDays.toFloat()).coerceIn(0f, 1f)
@@ -269,6 +276,90 @@ fun HomeScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Featured Announcement / News Banner
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (hasUnreadNews) MaterialTheme.colorScheme.secondaryContainer
+                else MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    1.dp,
+                    if (hasUnreadNews) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenNews)
+                    .testTag("home_news_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (hasUnreadNews) MaterialTheme.colorScheme.secondary
+                        else MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Campaign,
+                                contentDescription = ns.cardTitle,
+                                tint = if (hasUnreadNews) MaterialTheme.colorScheme.onSecondary
+                                else MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            PillBadge(
+                                text = ns.homeBannerLabel,
+                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                            if (hasUnreadNews) {
+                                PillBadge(
+                                    text = ns.badgeNew,
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                )
+                            }
+                        }
+                        Text(
+                            text = latestNews?.title?.takeIf { it.isNotBlank() } ?: ns.cardTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = latestNews?.let { it.summary.ifBlank { it.body } } ?: ns.cardSub,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                        contentDescription = ns.homeSeeAllBtn,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }

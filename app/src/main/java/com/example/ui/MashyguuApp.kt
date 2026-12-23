@@ -68,6 +68,7 @@ import com.example.ui.screens.AdminStudioScreen
 import com.example.ui.screens.BookLibraryScreen
 import com.example.ui.screens.BookReaderScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.NewsScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PdfReaderScreen
 import com.example.ui.screens.ProfileScreen
@@ -175,7 +176,15 @@ fun MashyguuApp(
         uiState.activeAdminSupportThreadId?.let { id -> uiState.supportThreads.find { it.userId == id } }
     }
 
-    val isFullScreenOverlay = openPdf != null || openChapter != null || uiState.isTimerOpen || uiState.isSupportChatOpen
+    val visibleNews = remember(uiState.newsItems, lang, isAdmin) {
+        uiState.newsItems.filter { isAdmin || it.language == "ALL" || it.language == lang.name }
+    }
+    val latestNews = visibleNews.firstOrNull()
+    val hasUnreadNews = remember(visibleNews, uiState.lastSeenNewsMillis) {
+        latestNews != null && latestNews.createdAtMillis > uiState.lastSeenNewsMillis
+    }
+
+    val isFullScreenOverlay = openPdf != null || openChapter != null || uiState.isTimerOpen || uiState.isSupportChatOpen || uiState.isNewsScreenOpen
 
     Box(modifier = Modifier.fillMaxSize()) {
         when {
@@ -231,6 +240,13 @@ fun MashyguuApp(
                     messages = uiState.activeSupportMessages,
                     onSendMessage = { viewModel.sendUserSupportMessage(it) },
                     onBack = { viewModel.closeSupportChat() }
+                )
+            }
+
+            uiState.isNewsScreenOpen -> {
+                NewsScreen(
+                    items = visibleNews,
+                    onBack = { viewModel.closeNewsScreen() }
                 )
             }
 
@@ -314,8 +330,11 @@ fun MashyguuApp(
                                 visiblePdfs = visiblePdfs,
                                 visibleVideos = visibleVideos,
                                 visibleCourses = visibleCourses,
+                                latestNews = latestNews,
+                                hasUnreadNews = hasUnreadNews,
                                 onSelectTab = { viewModel.selectTab(it) },
                                 onOpenWallet = { viewModel.openWalletSheet() },
+                                onOpenNews = { viewModel.openNewsScreen() },
                                 onStartFullSession = { viewModel.openTimerAtStep(0, autoChain = true) },
                                 onOpenBreathing = { viewModel.openBreathingTimer() },
                                 onOpenSharedPdf = { viewModel.openSharedPdf(it) },
@@ -389,7 +408,9 @@ fun MashyguuApp(
                                 pendingTopUpCount = pendingTopUpCount,
                                 supportAwaitingAdmin = uiState.userSupportThread?.awaitingAdminReply == true,
                                 supportHasNewReply = uiState.userSupportThread?.hasUnreadForUser == true,
+                                hasUnreadNews = hasUnreadNews,
                                 onOpenWallet = { viewModel.openWalletSheet() },
+                                onOpenNews = { viewModel.openNewsScreen() },
                                 onOpenSupport = { viewModel.openSupportChat() },
                                 onSaveProfile = { name, age, country, region, city, address ->
                                     viewModel.updateProfile(name, age, country, region, city, address)
@@ -423,6 +444,8 @@ fun MashyguuApp(
                                         supportThreads = uiState.supportThreads,
                                         activeSupportThread = activeAdminSupportThread,
                                         activeSupportMessages = uiState.activeSupportMessages,
+                                        newsList = uiState.newsItems,
+                                        isPublishingNews = uiState.isPublishingNews,
                                         onInspectMedia = { viewModel.inspectMediaUri(it) },
                                         onSaveCloudinarySettings = { viewModel.saveCloudinarySettings(it) },
                                         onTestCloudinary = { viewModel.testCloudinaryConnection(it) },
@@ -443,6 +466,10 @@ fun MashyguuApp(
                                         onRejectTopUp = { viewModel.rejectTopUpRequest(it) },
                                         onSelectSupportThread = { viewModel.selectAdminSupportThread(it) },
                                         onSendAdminReply = { thread, text -> viewModel.sendAdminSupportReply(thread, text) },
+                                        onPublishNews = { title, summary, body, category, targetLang, pinned, imageUri ->
+                                            viewModel.publishAdminNews(title, summary, body, category, targetLang, pinned, imageUri)
+                                        },
+                                        onDeleteNews = { viewModel.deleteAdminNews(it) },
                                         contentPadding = innerPadding
                                     )
                                 }

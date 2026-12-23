@@ -431,3 +431,42 @@ test('Support thread locks user messages after receipt until admin replies, then
     createdAt: pastDate(),
   }));
 });
+
+test('Only verified admin can publish, update, and delete news; signed-in users can read', async () => {
+  const admin = testEnv.authenticatedContext('admin_uid', {
+    email: 'abdullaisaevv123@gmail.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+  const member = testEnv.authenticatedContext('member_uid', {
+    email: 'member@example.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+  const anon = testEnv.unauthenticatedContext().firestore({ databaseId: DATABASE_ID });
+
+  const validNews = {
+    title: 'Жаңы версия чыкты!',
+    summary: 'Жаңылыктар бөлүмү кошулду',
+    body: 'Эми баардык жарыяларды ушул жерден окусаңыз болот.',
+    category: 'UPDATE',
+    language: 'ALL',
+    isPinned: true,
+    authorUid: 'admin_uid',
+    authorName: 'Башкы админ',
+    createdAt: pastDate(),
+  };
+
+  await assertFails(member.doc('news/n1').set({ ...validNews, authorUid: 'member_uid' }));
+  await assertFails(admin.doc('news/n_bad_cat').set({ ...validNews, category: 'RANDOM' }));
+  await assertFails(admin.doc('news/n_bad_lang').set({ ...validNews, language: 'EN' }));
+  await assertSucceeds(admin.doc('news/n1').set(validNews));
+
+  await assertFails(anon.doc('news/n1').get());
+  await assertSucceeds(member.doc('news/n1').get());
+  await assertSucceeds(member.collection('news').get());
+  await assertFails(member.doc('news/n1').update({ isPinned: false }));
+  await assertFails(member.doc('news/n1').delete());
+
+  await assertSucceeds(admin.doc('news/n1').update({ isPinned: false }));
+  await assertSucceeds(admin.doc('news/n1').delete());
+});
+

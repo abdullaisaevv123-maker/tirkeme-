@@ -579,5 +579,48 @@ service cloud.firestore {
         allow update, delete: if false;
       }
     }
+
+    // ------------------------------------------------------------------
+    // News & Announcements feed (signed-in read, verified admin-only write)
+    // ------------------------------------------------------------------
+    match /news/{newsId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+        isValidId(newsId) &&
+        incoming().keys().hasAll(['title', 'body', 'language', 'isPinned', 'authorUid', 'createdAt']) &&
+        incoming().keys().hasOnly([
+          'title', 'summary', 'body', 'category', 'language', 'isPinned',
+          'coverImageUrl', 'coverThumbBase64', 'authorUid', 'authorName', 'createdAt'
+        ]) &&
+        incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 140 &&
+        (!('summary' in incoming()) || (incoming().summary is string && incoming().summary.size() <= 300)) &&
+        incoming().body is string && incoming().body.size() >= 1 && incoming().body.size() <= 5000 &&
+        (!('category' in incoming()) || (incoming().category is string && incoming().category in ['ANNOUNCEMENT', 'UPDATE', 'PROMO', 'TIP'])) &&
+        incoming().language is string && incoming().language in ['ALL', 'KY', 'RU', 'UZ'] &&
+        incoming().isPinned is bool &&
+        (!('coverImageUrl' in incoming()) || (incoming().coverImageUrl is string && (incoming().coverImageUrl == '' || isValidCloudinaryUrl(incoming().coverImageUrl)))) &&
+        (!('coverThumbBase64' in incoming()) || (incoming().coverThumbBase64 is string && incoming().coverThumbBase64.size() <= 60000)) &&
+        incoming().authorUid is string && incoming().authorUid == request.auth.uid &&
+        (!('authorName' in incoming()) || (incoming().authorName is string && incoming().authorName.size() <= 80)) &&
+        isValidTimestamp(incoming().createdAt);
+
+      allow update: if isAdmin() &&
+        isValidId(newsId) &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().keys().hasOnly([
+          'title', 'summary', 'body', 'category', 'language', 'isPinned',
+          'coverImageUrl', 'coverThumbBase64', 'authorUid', 'authorName', 'createdAt'
+        ]) &&
+        incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 140 &&
+        (!('summary' in incoming()) || (incoming().summary is string && incoming().summary.size() <= 300)) &&
+        incoming().body is string && incoming().body.size() >= 1 && incoming().body.size() <= 5000 &&
+        (!('category' in incoming()) || (incoming().category is string && incoming().category in ['ANNOUNCEMENT', 'UPDATE', 'PROMO', 'TIP'])) &&
+        incoming().language is string && incoming().language in ['ALL', 'KY', 'RU', 'UZ'] &&
+        incoming().isPinned is bool;
+
+      allow delete: if isAdmin() && isValidId(newsId);
+    }
   }
 }

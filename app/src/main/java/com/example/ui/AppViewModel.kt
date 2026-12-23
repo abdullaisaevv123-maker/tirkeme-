@@ -28,6 +28,7 @@ import com.example.data.CloudinarySettings
 import com.example.data.GuideTopicId
 import com.example.data.LocalizedContent
 import com.example.data.MeasurementItem
+import com.example.data.NewsItem
 import com.example.data.PaymentSettings
 import com.example.data.PaywallTarget
 import com.example.data.PdfLibraryRepository
@@ -52,6 +53,7 @@ import com.example.data.UserPdfEntity
 import com.example.data.UserPrefs
 import com.example.data.WalletAccount
 import com.example.data.extendedStringsFor
+import com.example.data.newsStringsFor
 import com.example.data.stringsFor
 import com.example.data.supportStringsFor
 import com.example.data.walletStringsFor
@@ -107,6 +109,10 @@ data class MainUiState(
     val activeAdminSupportThreadId: String? = null,
     val activeSupportMessages: List<SupportMessageItem> = emptyList(),
     val isSupportChatOpen: Boolean = false,
+    val newsItems: List<NewsItem> = emptyList(),
+    val isNewsScreenOpen: Boolean = false,
+    val isPublishingNews: Boolean = false,
+    val lastSeenNewsMillis: Long = 0L,
     val isImportingPdf: Boolean = false,
     val isUploadingMedia: Boolean = false,
     val mediaUploadProgress: Float? = null,
@@ -171,6 +177,11 @@ class AppViewModel(
     private val _isTestingCloudinary = MutableStateFlow(false)
     private val _isSupportChatOpen = MutableStateFlow(false)
     private val _activeAdminSupportThreadId = MutableStateFlow<String?>(null)
+    private val newsPrefs = app.getSharedPreferences("mashyguu_news", Context.MODE_PRIVATE)
+    private val newsLastSeenKey = "last_seen_$currentUserId"
+    private val _isNewsScreenOpen = MutableStateFlow(false)
+    private val _isPublishingNews = MutableStateFlow(false)
+    private val _lastSeenNewsMillis = MutableStateFlow(newsPrefs.getLong(newsLastSeenKey, 0L))
     private val _isWalletSheetOpen = MutableStateFlow(false)
     private val _paywallTarget = MutableStateFlow<PaywallTarget?>(null)
     private val _pendingTrainingCourse = MutableStateFlow<SharedCourseItem?>(null)
@@ -190,6 +201,8 @@ class AppViewModel(
     private var lastSeenUserSupportReplyTs = 0L
     private var adminSupportAlertsInitialized = false
     private val seenAdminSupportTimestamps = mutableMapOf<String, Long>()
+    private var newsAlertsInitialized = false
+    private val seenNewsIds = mutableSetOf<String>()
 
     private fun isPureCancellation(error: Throwable): Boolean {
         return error is CancellationException &&
@@ -391,6 +404,13 @@ class AppViewModel(
         emit(emptyList())
     }
 
+    private val safeNews = cloudRepo.observeNews(currentUserId)
+        .onEach { list -> handleNewsNotifications(list) }
+        .catch { e ->
+            if (isPureCancellation(e)) throw e
+            emit(emptyList())
+        }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     private val safeActiveSupportMessages = combine(
         _isSupportChatOpen,
@@ -493,6 +513,15 @@ class AppViewModel(
         OverlayBundle(timerOpen, guideId, studio.first, studio.second, studio.third, pendingCourse, toast)
     }
 
+    private val newsBundle = combine(
+        safeNews,
+        _isNewsScreenOpen,
+        _isPublishingNews,
+        _lastSeenNewsMillis
+    ) { items, open, pub, lastSeen ->
+        NewsBundle(items, open, pub, lastSeen)
+    }
+
     private val supportBundle = combine(
         safeCloudinarySettings,
         _isTestingCloudinary,
@@ -510,10 +539,11 @@ class AppViewModel(
         mediaBundle,
         walletBundle,
         bookAndPdfBundle,
-        combine(overlayBundle, supportBundle) { ov, sp -> ov to sp }
-    ) { cloud, media, wallet, bp, ovSp ->
-        val overlay = ovSp.first
-        val support = ovSp.second
+        combine(overlayBundle, supportBundle, newsBundle) { ov, sp, nw -> Triple(ov, sp, nw) }
+    ) { cloud, media, wallet, bp, ovSpNw ->
+        val overlay = ovSpNw.first
+        val support = ovSpNw.second
+        val news = ovSpNw.third
         cloudinaryRepo.updateRuntimeSettings(support.cloudinarySettings)
         MainUiState(
             userId = currentUserId,
@@ -540,6 +570,10 @@ class AppViewModel(
             activeAdminSupportThreadId = support.activeAdminThreadId,
             activeSupportMessages = support.activeMessages,
             isSupportChatOpen = support.isChatOpen,
+            newsItems = news.items,
+            isNewsScreenOpen = news.isOpen,
+            isPublishingNews = news.isPublishing,
+            lastSeenNewsMillis = news.lastSeenMillis,
             isImportingPdf = bp.pdfCore.importing,
             isUploadingMedia = bp.pdfCore.uploading,
             mediaUploadProgress = bp.pdfCore.uploadProgress,
@@ -569,7 +603,8 @@ class AppViewModel(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = MainUiState(
             userId = currentUserId,
-            isCloudinaryConfigured = cloudinaryRepo.isConfigured
+            isCloudinaryConfigured = cloudinaryRepo.isConfigured,
+            lastSeenNewsMillis = newsPrefs.getLong(newsLastSeenKey, 0L)
         )
     )
 
@@ -590,6 +625,7 @@ class AppViewModel(
     private fun currentExtended() = extendedStringsFor(uiState.value.prefs.language)
     private fun currentWalletStrings() = walletStringsFor(uiState.value.prefs.language)
     private fun currentSupport() = supportStringsFor(uiState.value.prefs.language)
+    private fun currentNewsStrings() = newsStringsFor(uiState.value.prefs.language)
 
     private fun fireLoudAlert(notificationId: Int, title: String, body: String) {
         val sp = currentSupport()
@@ -681,6 +717,107 @@ class AppViewModel(
                     title = sp.notifAdminNewMessageTitle,
                     body = sp.notifAdminNewMessageBody(who)
                 )
+            }
+        }
+    }
+
+    private fun handleNewsNotifications(list: List<NewsItem>) {
+        if (!newsAlertsInitialized) {
+            list.forEach { seenNewsIds.add(it.id) }
+            newsAlertsInitialized = true
+            return
+        }
+        val lang = uiState.value.prefs.language.name
+        val ns = currentNewsStrings()
+        list.forEach { item ->
+            if (item.id !in seenNewsIds) {
+                seenNewsIds.add(item.id)
+                val matchesLang = item.language == "ALL" || item.language == lang
+                val fromOther = item.authorUid != currentUserId
+                if (matchesLang && fromOther) {
+                    fireLoudAlert(
+                        notificationId = ("news_${item.id}").hashCode(),
+                        title = ns.notifTitle,
+                        body = ns.notifBody(item.title)
+                    )
+                }
+            }
+        }
+    }
+
+    fun openNewsScreen() {
+        _isNewsScreenOpen.value = true
+        val latestTs = maxOf(
+            uiState.value.newsItems.maxOfOrNull { it.createdAtMillis } ?: 0L,
+            System.currentTimeMillis()
+        )
+        _lastSeenNewsMillis.value = latestTs
+        newsPrefs.edit().putLong(newsLastSeenKey, latestTs).apply()
+    }
+
+    fun closeNewsScreen() {
+        _isNewsScreenOpen.value = false
+    }
+
+    fun publishAdminNews(
+        title: String,
+        summary: String,
+        body: String,
+        category: String,
+        language: String,
+        isPinned: Boolean,
+        imageUri: Uri?
+    ) {
+        if (!isAdmin || _isPublishingNews.value) return
+        val cleanTitle = title.trim()
+        val cleanBody = body.trim()
+        if (cleanTitle.isBlank() || cleanBody.isBlank()) return
+        viewModelScope.launch {
+            _isPublishingNews.value = true
+            var coverUrl = ""
+            var coverThumb = ""
+            if (imageUri != null) {
+                coverThumb = cloudinaryRepo.createTinyImageThumbBase64(imageUri, maxWidthPx = 480, quality = 65)
+                if (cloudinaryRepo.isConfigured) {
+                    val compressed = cloudinaryRepo.createCompressedImageFile(imageUri, maxSidePx = 1280, quality = 80).getOrNull()
+                    if (compressed != null) {
+                        val uploaded = cloudinaryRepo.uploadRawFile(compressed, "image/jpeg", "mashyguu_news")
+                        coverUrl = uploaded.getOrNull()?.secureUrl.orEmpty()
+                        compressed.delete()
+                    }
+                }
+            }
+            val authorName = uiState.value.prefs.displayName.ifBlank { currentNewsStrings().authorAdmin }
+            val newsId = "n_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            val res = cloudRepo.publishNews(
+                newsId = newsId,
+                title = cleanTitle,
+                summary = summary.trim(),
+                body = cleanBody,
+                category = category,
+                language = language,
+                isPinned = isPinned,
+                coverImageUrl = coverUrl,
+                coverThumbBase64 = coverThumb,
+                authorName = authorName
+            )
+            _isPublishingNews.value = false
+            if (res.isSuccess) {
+                _toastMessage.value = currentNewsStrings().adminPublishedToast
+            } else {
+                _toastMessage.value = currentExtended().studioUploadFailed
+            }
+        }
+    }
+
+    fun deleteAdminNews(item: NewsItem) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            val res = cloudRepo.deleteNews(item.id)
+            if (res.isSuccess) {
+                _toastMessage.value = currentNewsStrings().adminDeletedToast
+            } else {
+                _toastMessage.value = currentExtended().studioUploadFailed
             }
         }
     }
@@ -1909,6 +2046,13 @@ class AppViewModel(
         val isChatOpen: Boolean,
         val activeAdminThreadId: String?,
         val activeMessages: List<SupportMessageItem>
+    )
+
+    private data class NewsBundle(
+        val items: List<NewsItem>,
+        val isOpen: Boolean,
+        val isPublishing: Boolean,
+        val lastSeenMillis: Long
     )
 
     companion object {

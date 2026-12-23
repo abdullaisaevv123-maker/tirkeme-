@@ -238,6 +238,23 @@ data class FsSupportMessage(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class FsNewsItem(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val summary: String = "",
+    val body: String = "",
+    val category: String = "ANNOUNCEMENT",
+    val language: String = "ALL",
+    val isPinned: Boolean = false,
+    val coverImageUrl: String = "",
+    val coverThumbBase64: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
 class CloudSyncRepository(private val db: FirebaseFirestore) {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
@@ -1414,4 +1431,86 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
             Result.success(Unit)
         }
     }
+
+    // ---------- News & Announcements feed ----------
+
+    fun observeNews(viewerUid: String): Flow<List<NewsItem>> = flow {
+        val path = "news"
+        emitAll(
+            db.collection("news")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(FsNewsItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .map { dto ->
+                            NewsItem(
+                                id = dto.id,
+                                title = dto.title,
+                                summary = dto.summary,
+                                body = dto.body,
+                                category = dto.category.ifBlank { "ANNOUNCEMENT" },
+                                language = dto.language.ifBlank { "ALL" },
+                                isPinned = dto.isPinned,
+                                coverImageUrl = dto.coverImageUrl,
+                                coverThumbBase64 = dto.coverThumbBase64,
+                                authorUid = dto.authorUid,
+                                authorName = dto.authorName,
+                                createdAtMillis = dto.createdAt?.toDate()?.time ?: 0L
+                            )
+                        }
+                        .sortedWith(
+                            compareByDescending<NewsItem> { it.isPinned }
+                                .thenByDescending { it.createdAtMillis }
+                        )
+                }
+                .catch { handleStreamError(it, OperationType.LIST, path, viewerUid) }
+        )
+    }
+
+    suspend fun publishNews(
+        newsId: String,
+        title: String,
+        summary: String,
+        body: String,
+        category: String,
+        language: String,
+        isPinned: Boolean,
+        coverImageUrl: String,
+        coverThumbBase64: String,
+        authorName: String
+    ): Result<Unit> {
+        var docPath = "news/$newsId"
+        return try {
+            val uid = requireUserId()
+            val safeId = newsId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(64)
+            require(safeId.isNotBlank())
+            val safeCat = if (category in setOf("ANNOUNCEMENT", "UPDATE", "PROMO", "TIP")) category else "ANNOUNCEMENT"
+            val safeLang = if (language in setOf("ALL", "KY", "RU", "UZ")) language else "ALL"
+            val ref = db.collection("news").document(safeId)
+            docPath = ref.path
+            val payload = mutableMapOf<String, Any>(
+                "title" to title.trim().ifBlank { "Жаңылык" }.take(140),
+                "body" to body.trim().ifBlank { title.trim() }.take(5000),
+                "category" to safeCat,
+                "language" to safeLang,
+                "isPinned" to isPinned,
+                "authorUid" to uid,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (summary.isNotBlank()) payload["summary"] = summary.trim().take(300)
+            if (coverImageUrl.isNotBlank()) payload["coverImageUrl"] = coverImageUrl.trim().take(500)
+            if (coverThumbBase64.isNotBlank() && coverThumbBase64.length <= 60_000) {
+                payload["coverThumbBase64"] = coverThumbBase64
+            }
+            if (authorName.isNotBlank()) payload["authorName"] = authorName.trim().take(80)
+            ref.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteNews(newsId: String): Result<Unit> = deleteSharedDoc("news", newsId)
 }

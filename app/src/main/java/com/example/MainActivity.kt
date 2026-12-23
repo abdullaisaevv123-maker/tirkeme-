@@ -21,11 +21,13 @@ import com.example.data.AppLanguage
 import com.example.data.FirebaseSafety
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
+import com.example.data.LocalNewsStrings
 import com.example.data.LocalSupportStrings
 import com.example.data.LocalWalletStrings
 import com.example.data.PreferencesRepository
 import com.example.data.UserPrefs
 import com.example.data.extendedStringsFor
+import com.example.data.newsStringsFor
 import com.example.data.stringsFor
 import com.example.data.supportStringsFor
 import com.example.data.walletStringsFor
@@ -77,7 +79,8 @@ class MainActivity : ComponentActivity() {
                         LocalAppStrings provides stringsFor(localPrefs.language),
                         LocalExtendedStrings provides extendedStringsFor(localPrefs.language),
                         LocalWalletStrings provides walletStringsFor(localPrefs.language),
-                        LocalSupportStrings provides supportStringsFor(localPrefs.language)
+                        LocalSupportStrings provides supportStringsFor(localPrefs.language),
+                        LocalNewsStrings provides newsStringsFor(localPrefs.language)
                     ) {
                         AuthScreen(
                             selectedLanguage = localPrefs.language,
@@ -106,7 +109,8 @@ class MainActivity : ComponentActivity() {
                             LocalAppStrings provides stringsFor(uiState.prefs.language),
                             LocalExtendedStrings provides extendedStringsFor(uiState.prefs.language),
                             LocalWalletStrings provides walletStringsFor(uiState.prefs.language),
-                            LocalSupportStrings provides supportStringsFor(uiState.prefs.language)
+                            LocalSupportStrings provides supportStringsFor(uiState.prefs.language),
+                            LocalNewsStrings provides newsStringsFor(uiState.prefs.language)
                         ) {
                             MashyguuApp(
                                 viewModel = vm,
