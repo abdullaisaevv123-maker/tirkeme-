@@ -108,12 +108,22 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 
-      - name: Print APK signing SHA fingerprints
+      - name: Print and verify APK signing SHA fingerprints
         run: |
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          SHA_RAW=""
           if [ -f "$APK_PATH" ]; then
-            unzip -p "$APK_PATH" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" 2>/dev/null | \
-              keytool -printcert 2>/dev/null | grep -E "SHA1:|SHA256:" || true
+            SHA_OUT=$(unzip -p "$APK_PATH" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" 2>/dev/null | keytool -printcert 2>/dev/null | grep -E "SHA1:|SHA256:" || true)
+            echo "$SHA_OUT"
+            SHA_RAW=$(echo "$SHA_OUT" | grep "SHA1:" | head -n1 | sed 's/.*SHA1://; s/[^A-Fa-f0-9]//g' | tr '[:upper:]' '[:lower:]')
+          fi
+          if [ -z "$SHA_RAW" ] && [ -f debug.keystore ]; then
+            SHA_OUT=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android 2>/dev/null | grep -E "SHA1:|SHA256:" || true)
+            echo "$SHA_OUT"
+            SHA_RAW=$(echo "$SHA_OUT" | grep "SHA1:" | head -n1 | sed 's/.*SHA1://; s/[^A-Fa-f0-9]//g' | tr '[:upper:]' '[:lower:]')
+          fi
+          if [ -n "$SHA_RAW" ] && [ -f app/google-services.json ]; then
+            python3 -c 'import json,sys; sha=sys.argv[1]; d=json.load(open("app/google-services.json",encoding="utf-8")); hashes=[o.get("android_info",{}).get("certificate_hash","").lower() for c in d.get("client",[]) if c.get("client_info",{}).get("android_client_info",{}).get("package_name")=="com.aistudio.mashyguu.kqztvn" for o in c.get("oauth_client",[]) if o.get("client_type")==1]; print("APK SHA1:", sha); print("Registered SHA1s:", hashes); sys.exit(0) if sha in hashes else (print("::warning::APK SHA1 is NOT in app/google-services.json! Google Sign-In will fail with [16] Account reauth failed until this SHA-1 is added to Firebase Console or DEBUG_KEYSTORE_BASE64 is configured."), sys.exit(0))' "$SHA_RAW"
           fi
 
       - name: Upload APK

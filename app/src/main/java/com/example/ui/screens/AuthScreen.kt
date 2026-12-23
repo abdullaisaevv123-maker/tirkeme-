@@ -62,6 +62,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
 import com.example.R
 import com.example.data.AppLanguage
 import com.example.data.FirebaseSafety
@@ -71,7 +72,9 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -158,6 +161,28 @@ fun attemptAutoSignIn(
     }
 }
 
+private fun isGenuineUserCancellation(message: String): Boolean {
+    val msg = message.trim()
+    return msg.isBlank() ||
+        msg.contains("cancelled by the user", ignoreCase = true) ||
+        msg.contains("canceled by the user", ignoreCase = true) ||
+        msg.contains("user canceled", ignoreCase = true) ||
+        msg.contains("user cancelled", ignoreCase = true) ||
+        msg.contains("canceled by user", ignoreCase = true) ||
+        msg.contains("cancelled by user", ignoreCase = true) ||
+        msg.contains("web operation was canceled", ignoreCase = true)
+}
+
+private suspend fun signInWithGoogleWebFallback(
+    auth: FirebaseAuth,
+    activity: Activity
+) {
+    val provider = OAuthProvider.newBuilder("google.com")
+        .addCustomParameter("prompt", "select_account")
+        .build()
+    auth.startActivityForSignInWithProvider(activity, provider).await()
+}
+
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager?,
@@ -170,23 +195,32 @@ fun onGoogleSignInClicked(
         onAuthError("Firebase is not configured (missing app/google-services.json)")
         return
     }
-    if (credentialManager == null) {
-        onAuthError("Google Sign-In service is unavailable on this device")
-        return
-    }
     val activity = context.findActivity() ?: run {
         onAuthError("Unable to launch Google Sign-In without an Activity context")
         return
     }
-    val clientId = resolveDefaultWebClientId(context) ?: run {
-        onAuthError("Google Sign-In configuration missing (default_web_client_id)")
-        return
-    }
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(signInOption)
-        .build()
+    val clientId = resolveDefaultWebClientId(context)
+
     scope.launch {
+        // If CredentialManager or default_web_client_id is unavailable, use official Firebase Google OAuth directly
+        if (credentialManager == null || clientId == null) {
+            try {
+                signInWithGoogleWebFallback(auth, activity)
+                onAuthSuccess()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: e.message.orEmpty()
+                if (isGenuineUserCancellation(msg)) onAuthCancelled()
+                else onAuthError(msg.ifBlank { "Sign in failed" })
+            }
+            return@launch
+        }
+
+        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(signInOption)
+            .build()
         try {
             val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
@@ -194,23 +228,44 @@ fun onGoogleSignInClicked(
                 auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected credential type")
-            }
-        } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            val msg = e.message.orEmpty().trim()
-            val isRealUserCancel = msg.isBlank() ||
-                msg.contains("cancelled by the user", ignoreCase = true) ||
-                msg.contains("canceled by the user", ignoreCase = true) ||
-                msg.contains("user canceled", ignoreCase = true) ||
-                msg.contains("user cancelled", ignoreCase = true)
-            if (isRealUserCancel) {
-                onAuthCancelled()
-            } else {
-                onAuthError(msg)
+                // Unexpected credential type — fall back to Firebase Google OAuth
+                signInWithGoogleWebFallback(auth, activity)
+                onAuthSuccess()
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: GetCredentialCancellationException) {
+            val msg = e.message.orEmpty()
+            Log.w("Auth", "Credential Manager cancelled/rejected: $msg", e)
+            if (isGenuineUserCancellation(msg)) {
+                onAuthCancelled()
+            } else {
+                // E.g. "[16] Account reauth failed." or SHA-1 mismatch — fall back to official Firebase Google OAuth
+                try {
+                    Log.i("Auth", "Falling back to Firebase Google OAuth web flow after: $msg")
+                    signInWithGoogleWebFallback(auth, activity)
+                    onAuthSuccess()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (fe: Exception) {
+                    val fMsg = fe.localizedMessage ?: fe.message.orEmpty()
+                    if (isGenuineUserCancellation(fMsg)) onAuthCancelled()
+                    else onAuthError(fMsg.ifBlank { msg.ifBlank { "Sign in failed" } })
+                }
+            }
+        } catch (e: GetCredentialException) {
+            val msg = e.message.orEmpty()
+            Log.w("Auth", "Credential Manager error ($msg) — trying Firebase Google OAuth fallback", e)
+            try {
+                signInWithGoogleWebFallback(auth, activity)
+                onAuthSuccess()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (fe: Exception) {
+                val fMsg = fe.localizedMessage ?: fe.message.orEmpty()
+                if (isGenuineUserCancellation(fMsg)) onAuthCancelled()
+                else onAuthError(fMsg.ifBlank { msg.ifBlank { "Sign in failed" } })
+            }
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Sign in failed")
@@ -266,6 +321,24 @@ fun AuthScreen(
 
     LaunchedEffect(firebaseReady) {
         if (firebaseReady) {
+            val pending = runCatching { FirebaseSafety.authOrNull(context)?.pendingAuthResult }.getOrNull()
+            if (pending != null) {
+                isLoading = true
+                try {
+                    val result = pending.await()
+                    if (result.user != null) {
+                        onAuthSuccess()
+                        return@LaunchedEffect
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val msg = e.localizedMessage ?: e.message.orEmpty()
+                    if (!isGenuineUserCancellation(msg)) errorMessage = msg
+                } finally {
+                    isLoading = false
+                }
+            }
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
