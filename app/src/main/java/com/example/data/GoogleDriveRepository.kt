@@ -68,6 +68,9 @@ class GoogleDriveRepository(
         fun buildDownloadUrl(fileId: String): String =
             "https://drive.google.com/uc?export=download&confirm=t&id=${fileId.trim()}"
 
+        fun buildStreamUrl(fileId: String): String =
+            "https://drive.usercontent.google.com/download?id=${fileId.trim()}&export=download&confirm=t"
+
         fun buildPreviewUrl(fileId: String): String =
             "https://drive.google.com/file/d/${fileId.trim()}/view"
 

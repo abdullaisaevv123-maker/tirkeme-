@@ -1204,8 +1204,10 @@ private fun AdminSupportThreadChat(
     onSendVoice: (String, Int) -> Unit = { _, _ -> }
 ) {
     val sp = LocalSupportStrings.current
+    val s = LocalAppStrings.current
     var replyDraft by remember(thread.userId) { mutableStateOf("") }
     var isVoiceRecording by remember { mutableStateOf(false) }
+    var pendingPhotoUri by remember(thread.userId) { mutableStateOf<Uri?>(null) }
     var previewImageB64 by remember { mutableStateOf<String?>(null) }
     val msgListState = rememberLazyListState()
     LaunchedEffect(messages.size) {
@@ -1233,9 +1235,21 @@ private fun AdminSupportThreadChat(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                pendingPhotoUri?.let { uri ->
+                    com.example.ui.components.ChatPendingPhotoBar(
+                        photoUri = uri,
+                        sendLabel = sp.supportSendBtn,
+                        cancelContentDescription = s.cancel,
+                        onConfirmSend = {
+                            pendingPhotoUri = null
+                            onSendPhoto(uri)
+                        },
+                        onCancel = { pendingPhotoUri = null }
+                    )
+                }
                 ChatMediaInputButtons(
                     enabled = true,
-                    onPhotoSelected = onSendPhoto,
+                    onPhotoSelected = { uri -> pendingPhotoUri = uri },
                     onVoiceRecorded = onSendVoice,
                     onRecordingStateChange = { rec, _, _, _ -> isVoiceRecording = rec }
                 )

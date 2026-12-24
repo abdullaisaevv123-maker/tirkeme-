@@ -154,7 +154,7 @@ val KySupportStrings = SupportAndAdminStrings(
     notifAdminNewReceiptBody = { name, a -> "$name: $a сомдук толуктоо чеги жөнөттү." },
     notifAdminNewMessageTitle = "Колдоого жаңы билдирүү!",
     notifAdminNewMessageBody = { name -> "$name сизге жазды." },
-    videoSizeWarning = { mb -> "Файл өтө чоң ($mb MB). Акысыз Cloudinary тарифте 10 MB чейин гана жүктөлөт." }
+    videoSizeWarning = { mb -> "Файл көлөмү: $mb MB. Узун (1+ саат) видеолорду Google Drive аркылуу чектөөсүз жүктөңүз." }
 )
 
 val RuSupportStrings = SupportAndAdminStrings(
@@ -222,7 +222,7 @@ val RuSupportStrings = SupportAndAdminStrings(
     notifAdminNewReceiptBody = { name, a -> "$name отправил(а) чек на $a сом." },
     notifAdminNewMessageTitle = "Новое сообщение в поддержку!",
     notifAdminNewMessageBody = { name -> "$name написал(а) вам." },
-    videoSizeWarning = { mb -> "Файл слишком большой ($mb МБ). На бесплатном тарифе Cloudinary лимит 10 МБ." }
+    videoSizeWarning = { mb -> "Размер файла: $mb МБ. Для длинных видео (1+ час) подключайте Google Drive без лимита." }
 )
 
 val UzSupportStrings = SupportAndAdminStrings(
@@ -290,5 +290,5 @@ val UzSupportStrings = SupportAndAdminStrings(
     notifAdminNewReceiptBody = { name, a -> "$name: $a somlik chek yubordi." },
     notifAdminNewMessageTitle = "Yangi xabar keldi!",
     notifAdminNewMessageBody = { name -> "$name sizga yozdi." },
-    videoSizeWarning = { mb -> "Fayl juda katta ($mb MB). Bepul Cloudinary tarifda limit 10 MB." }
+    videoSizeWarning = { mb -> "Fayl hajmi: $mb MB. Uzun (1+ soat) videolarni Google Drive orqali cheklovsiz yuklang." }
 )

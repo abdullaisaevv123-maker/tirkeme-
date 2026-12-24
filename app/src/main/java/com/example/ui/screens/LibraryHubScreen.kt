@@ -137,6 +137,7 @@ fun LibraryHubScreen(
     videoLikesMap: Map<String, Set<String>>,
     activeComments: List<VideoCommentItem>,
     ensureVideoCached: suspend (SharedVideoItem, (Float) -> Unit) -> Result<File>,
+    getStreamUrl: (SharedVideoItem) -> String? = { null },
     isVideoCached: (String) -> Boolean,
     onLockedVideoClick: (SharedVideoItem) -> Unit,
     onDeleteVideo: (SharedVideoItem) -> Unit,
@@ -165,6 +166,7 @@ fun LibraryHubScreen(
             likeCount = likes.size,
             comments = activeComments,
             ensureVideoCached = ensureVideoCached,
+            getStreamUrl = getStreamUrl,
             onObserveVideoSocial = { onObserveVideoSocial(video.id) },
             onToggleLike = { onToggleVideoLike(video.id) },
             onPostComment = { text -> onPostVideoComment(video.id, text) },
@@ -610,6 +612,7 @@ private fun LongVideoPlayerScreen(
     likeCount: Int,
     comments: List<VideoCommentItem>,
     ensureVideoCached: suspend (SharedVideoItem, (Float) -> Unit) -> Result<File>,
+    getStreamUrl: (SharedVideoItem) -> String? = { null },
     onObserveVideoSocial: () -> Unit,
     onToggleLike: () -> Unit,
     onPostComment: (String) -> Unit,
@@ -619,16 +622,39 @@ private fun LongVideoPlayerScreen(
     BackHandler(onBack = onBack)
     val s = LocalAppStrings.current
     var cachedFile by remember(video.id) { mutableStateOf<File?>(null) }
+    var directStreamUrl by remember(video.id) { mutableStateOf<String?>(null) }
+    var fallbackToCache by remember(video.id) { mutableStateOf(false) }
+    var isBuffering by remember(video.id) { mutableStateOf(true) }
     var progress by remember(video.id) { mutableFloatStateOf(0f) }
     var errorMsg by remember(video.id) { mutableStateOf<String?>(null) }
     var showComments by remember { mutableStateOf(false) }
 
-    LaunchedEffect(video.id) {
+    val playbackUri: Uri? = remember(cachedFile, directStreamUrl) {
+        cachedFile?.takeIf { it.exists() }?.let { Uri.fromFile(it) }
+            ?: directStreamUrl?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+    }
+
+    LaunchedEffect(video.id, fallbackToCache) {
         onObserveVideoSocial()
         errorMsg = null
+        if (!fallbackToCache) {
+            val streamUrl = getStreamUrl(video)
+            if (!streamUrl.isNullOrBlank()) {
+                directStreamUrl = streamUrl
+                isBuffering = true
+                return@LaunchedEffect
+            }
+        }
+        directStreamUrl = null
+        isBuffering = true
         val res = ensureVideoCached(video) { p -> progress = p }
-        res.onSuccess { cachedFile = it }
-            .onFailure { errorMsg = it.localizedMessage ?: "Video load error" }
+        res.onSuccess {
+            cachedFile = it
+            isBuffering = false
+        }.onFailure {
+            errorMsg = it.localizedMessage ?: "Video load error"
+            isBuffering = false
+        }
     }
 
     Scaffold(
@@ -664,24 +690,45 @@ private fun LongVideoPlayerScreen(
                     .background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
-                val file = cachedFile
                 when {
-                    file != null && file.exists() -> {
+                    playbackUri != null -> {
                         AndroidView(
                             factory = { ctx ->
                                 VideoView(ctx).apply {
                                     val controller = MediaController(ctx)
                                     controller.setAnchorView(this)
                                     setMediaController(controller)
-                                    setVideoURI(Uri.fromFile(file))
+                                    setVideoURI(playbackUri)
                                     setOnPreparedListener { mp ->
                                         mp.isLooping = false
+                                        isBuffering = false
                                         start()
+                                    }
+                                    setOnInfoListener { _, what, _ ->
+                                        when (what) {
+                                            android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START -> isBuffering = true
+                                            android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END,
+                                            android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> isBuffering = false
+                                        }
+                                        false
+                                    }
+                                    setOnErrorListener { _, _, _ ->
+                                        if (directStreamUrl != null && !fallbackToCache) {
+                                            directStreamUrl = null
+                                            fallbackToCache = true
+                                        } else {
+                                            errorMsg = "Video load error"
+                                            isBuffering = false
+                                        }
+                                        true
                                     }
                                 }
                             },
                             modifier = Modifier.fillMaxSize()
                         )
+                        if (isBuffering) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+                        }
                     }
                     errorMsg != null -> {
                         Column(

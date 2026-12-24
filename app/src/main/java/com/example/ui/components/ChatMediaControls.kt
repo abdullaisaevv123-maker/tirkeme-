@@ -3,12 +3,16 @@ package com.example.ui.components
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
 import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -312,6 +317,108 @@ fun ChatMediaInputButtons(
                 modifier = Modifier.size(48.dp).testTag("chat_record_voice_btn")
             ) {
                 Icon(Icons.Outlined.Mic, contentDescription = v4.chatRecordVoice)
+            }
+        }
+    }
+}
+
+/**
+ * One-tap photo preview bar shown right above the chat input after selecting/capturing an image,
+ * matching the simple receipt-sending flow so users & admins clearly confirm and send photos.
+ */
+@Composable
+fun ChatPendingPhotoBar(
+    photoUri: Uri,
+    sendLabel: String,
+    cancelContentDescription: String,
+    onConfirmSend: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val context = LocalContext.current
+    var previewBmp by remember(photoUri) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(photoUri) {
+        previewBmp = withContext(Dispatchers.IO) {
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(photoUri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                var sample = 1
+                while (opts.outWidth / sample > 480 || opts.outHeight / sample > 480) {
+                    sample *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                context.contentResolver.openInputStream(photoUri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+            }.getOrNull()
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("chat_pending_photo_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val bmp = previewBmp
+            if (bmp != null && !bmp.isRecycled) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = sendLabel,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                )
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.size(56.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Outlined.Image,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            Button(
+                onClick = onConfirmSend,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("chat_pending_photo_send_btn")
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Outlined.Send,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(sendLabel, fontWeight = FontWeight.Bold)
+            }
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("chat_pending_photo_cancel_btn")
+            ) {
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = cancelContentDescription,
+                    tint = MaterialTheme.colorScheme.error
+                )
             }
         }
     }

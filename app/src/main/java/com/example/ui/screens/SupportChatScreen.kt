@@ -68,6 +68,7 @@ import android.net.Uri
 import androidx.compose.foundation.clickable
 import com.example.ui.components.ChatImagePreviewDialog
 import com.example.ui.components.ChatMediaInputButtons
+import com.example.ui.components.ChatPendingPhotoBar
 import com.example.ui.components.PillBadge
 import com.example.ui.components.VoiceMessageBubblePlayer
 import java.text.SimpleDateFormat
@@ -91,6 +92,7 @@ fun SupportChatScreen(
 
     var draft by remember { mutableStateOf("") }
     var isVoiceRecording by remember { mutableStateOf(false) }
+    var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var previewImageB64 by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
 
@@ -183,6 +185,18 @@ fun SupportChatScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        pendingPhotoUri?.let { uri ->
+                            ChatPendingPhotoBar(
+                                photoUri = uri,
+                                sendLabel = sp.supportSendBtn,
+                                cancelContentDescription = s.cancel,
+                                onConfirmSend = {
+                                    pendingPhotoUri = null
+                                    onSendPhoto(uri)
+                                },
+                                onCancel = { pendingPhotoUri = null }
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -190,7 +204,7 @@ fun SupportChatScreen(
                         ) {
                             ChatMediaInputButtons(
                                 enabled = !isWaitingForAdmin,
-                                onPhotoSelected = onSendPhoto,
+                                onPhotoSelected = { uri -> pendingPhotoUri = uri },
                                 onVoiceRecorded = onSendVoice,
                                 onRecordingStateChange = { rec, _, _, _ -> isVoiceRecording = rec }
                             )

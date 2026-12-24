@@ -93,6 +93,7 @@ fun VideoShortsScreen(
     videoLikesMap: Map<String, Set<String>> = emptyMap(),
     activeComments: List<VideoCommentItem> = emptyList(),
     ensureVideoCached: suspend (SharedVideoItem, (Float) -> Unit) -> Result<File>,
+    getStreamUrl: (SharedVideoItem) -> String? = { null },
     isVideoCached: (String) -> Boolean,
     onLockedVideoClick: (SharedVideoItem) -> Unit,
     onOpenAdminUpload: () -> Unit,
@@ -205,6 +206,7 @@ fun VideoShortsScreen(
                     likeCount = likeSet.size,
                     isCachedInitially = isVideoCached(video.id),
                     ensureVideoCached = ensureVideoCached,
+                    getStreamUrl = getStreamUrl,
                     onUnlockClick = { onLockedVideoClick(video) },
                     onToggleMute = { isMuted = !isMuted },
                     onToggleLike = { onToggleLike(video.id, isLiked) },
@@ -294,6 +296,7 @@ private fun ShortVideoPage(
     likeCount: Int,
     isCachedInitially: Boolean,
     ensureVideoCached: suspend (SharedVideoItem, (Float) -> Unit) -> Result<File>,
+    getStreamUrl: (SharedVideoItem) -> String? = { null },
     onUnlockClick: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleLike: () -> Unit,
@@ -306,6 +309,8 @@ private fun ShortVideoPage(
     val thumbBmp by rememberBase64Bitmap(video.coverThumbBase64)
 
     var localFile by remember(video.id) { mutableStateOf<File?>(null) }
+    var directStreamUrl by remember(video.id) { mutableStateOf<String?>(null) }
+    var fallbackToCache by remember(video.id) { mutableStateOf(false) }
     var downloadProgress by remember(video.id) { mutableFloatStateOf(if (isCachedInitially) 1f else 0f) }
     var isLoading by remember(video.id) { mutableStateOf(!isLocked) }
     var loadError by remember(video.id) { mutableStateOf(false) }
@@ -313,7 +318,12 @@ private fun ShortVideoPage(
     var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
 
-    LaunchedEffect(video.id, isActive, isLocked) {
+    val playbackUri: Uri? = remember(localFile, directStreamUrl) {
+        localFile?.takeIf { it.exists() }?.let { Uri.fromFile(it) }
+            ?: directStreamUrl?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+    }
+
+    LaunchedEffect(video.id, isActive, isLocked, fallbackToCache) {
         if (isLocked || !isActive) {
             isLoading = false
             return@LaunchedEffect
@@ -322,6 +332,16 @@ private fun ShortVideoPage(
             isLoading = false
             return@LaunchedEffect
         }
+        if (!fallbackToCache && !isCachedInitially) {
+            val streamUrl = getStreamUrl(video)
+            if (!streamUrl.isNullOrBlank()) {
+                directStreamUrl = streamUrl
+                isLoading = true
+                loadError = false
+                return@LaunchedEffect
+            }
+        }
+        directStreamUrl = null
         isLoading = true
         loadError = false
         val res = ensureVideoCached(video) { p -> downloadProgress = p }
@@ -339,9 +359,9 @@ private fun ShortVideoPage(
         runCatching { mediaPlayerRef?.setVolume(vol, vol) }
     }
 
-    LaunchedEffect(isActive, isPausedByUser, localFile) {
+    LaunchedEffect(isActive, isPausedByUser, playbackUri) {
         val vv = videoViewRef ?: return@LaunchedEffect
-        if (isActive && !isPausedByUser && localFile != null) {
+        if (isActive && !isPausedByUser && playbackUri != null) {
             runCatching { vv.start() }
         } else {
             runCatching { if (vv.isPlaying) vv.pause() }
@@ -364,11 +384,10 @@ private fun ShortVideoPage(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {
-                if (localFile != null) isPausedByUser = !isPausedByUser
+                if (playbackUri != null) isPausedByUser = !isPausedByUser
             }
     ) {
-        val file = localFile
-        if (file != null && file.exists()) {
+        if (playbackUri != null) {
             AndroidView(
                 factory = { ctx ->
                     VideoView(ctx).apply {
@@ -377,13 +396,29 @@ private fun ShortVideoPage(
                             val vol = if (isMuted) 0f else 1f
                             mp.setVolume(vol, vol)
                             mediaPlayerRef = mp
+                            isLoading = false
+                            loadError = false
                             if (isActive && !isPausedByUser) start()
                         }
+                        setOnInfoListener { _, what, _ ->
+                            when (what) {
+                                MediaPlayer.MEDIA_INFO_BUFFERING_START -> isLoading = true
+                                MediaPlayer.MEDIA_INFO_BUFFERING_END,
+                                MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> isLoading = false
+                            }
+                            false
+                        }
                         setOnErrorListener { _, _, _ ->
-                            loadError = true
+                            if (directStreamUrl != null && !fallbackToCache) {
+                                directStreamUrl = null
+                                fallbackToCache = true
+                            } else {
+                                loadError = true
+                                isLoading = false
+                            }
                             true
                         }
-                        setVideoURI(Uri.fromFile(file))
+                        setVideoURI(playbackUri)
                         videoViewRef = this
                     }
                 },

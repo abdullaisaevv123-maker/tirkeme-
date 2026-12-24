@@ -98,7 +98,7 @@ fun v3StringsFor(lang: AppLanguage): V3Strings = when (lang) {
 }
 
 val KyV3Strings = V3Strings(
-    brandName = "Чемпион Мен",
+    brandName = "Chempion Men",
     brandTagline = "Өзүңдүн мыкты версияңа кадам ташта",
     preAuthLangTitle = "Тилди тандаңыз",
     preAuthLangSubtitle = "Тиркемени колдонуу үчүн ыңгайлуу тилди тандап, улантыңыз.",
@@ -169,7 +169,7 @@ val KyV3Strings = V3Strings(
 )
 
 val RuV3Strings = V3Strings(
-    brandName = "Чемпион Мен",
+    brandName = "Chempion Men",
     brandTagline = "Стань лучшей версией себя",
     preAuthLangTitle = "Выберите язык",
     preAuthLangSubtitle = "Выберите удобный язык приложения, чтобы продолжить.",

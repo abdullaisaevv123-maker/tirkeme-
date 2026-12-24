@@ -123,12 +123,12 @@ fun PagedBookReaderScreen(
     val v2 = LocalV2Strings.current
     val v3 = LocalV3Strings.current
     val context = LocalContext.current
-    // One-time cleanup of legacy poisoned cache files named by bookId instead of URL hash
+    // One-time cleanup of legacy cache files so every book always loads strictly its own pages
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             runCatching {
                 context.cacheDir.listFiles { f ->
-                    f.name.startsWith("book_pg_") && !f.name.startsWith("book_pg_v2_")
+                    f.name.startsWith("book_pg_") && !f.name.startsWith("book_pg_v3_")
                 }?.forEach { it.delete() }
             }
         }
@@ -242,9 +242,9 @@ fun PagedBookReaderScreen(
                                     .height(48.dp)
                                     .testTag("paged_reader_legacy_btn")
                             ) {
-                                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(v3.pdfOpenLegacyBtn, fontWeight = FontWeight.Bold)
+                                Text(v3.pdfRetryBtn, fontWeight = FontWeight.Bold)
                             }
                         }
                         OutlinedButton(
@@ -412,12 +412,13 @@ private fun PagedRemoteImage(
         }
         value = withContext(Dispatchers.IO) {
             runCatching {
+                val safeKey = cacheKey.filter { it.isLetterOrDigit() || it == '_' }.take(28)
                 val urlHash = MessageDigest.getInstance("SHA-256")
                     .digest(url.toByteArray(Charsets.UTF_8))
                     .joinToString("") { "%02x".format(it) }
-                    .take(28)
-                val cacheFile = File(context.cacheDir, "book_pg_v2_$urlHash.img")
-                val tmpFile = File(context.cacheDir, "book_pg_v2_$urlHash.tmp")
+                    .take(24)
+                val cacheFile = File(context.cacheDir, "book_pg_v3_${safeKey}_$urlHash.img")
+                val tmpFile = File(context.cacheDir, "book_pg_v3_${safeKey}_$urlHash.tmp")
 
                 fun decodeValid(file: File): Bitmap? {
                     if (!file.exists() || file.length() == 0L) return null

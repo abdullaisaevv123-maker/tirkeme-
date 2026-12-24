@@ -19,13 +19,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AccountBalance
-import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -44,7 +50,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.LocalNewsStrings
 import com.example.data.LocalSupportStrings
+import com.example.data.LocalV2Strings
 import com.example.data.LocalV3Strings
+import com.example.data.LocalV4Strings
 import com.example.data.NewsItem
 import com.example.data.SupportThreadItem
 import java.text.SimpleDateFormat
@@ -55,11 +63,9 @@ import java.util.Locale
  * WhatsApp/Telegram-style Chat Hub (Tab 4):
  * - Жаңылыктар (with unread count badge)
  * - Тех колдоо / Поддержка (with unread count badge & latest preview)
- * - For Admin:
- *   • Төлөмдөр (pending receipts)
- *   • Колдонуучулар чаттары (unread support threads)
- *   • Колдонуучулар (name, age, gender, city/country directory)
- *   • Админ панель (full studio launcher)
+ * - For Admin: ALL management & content publishing tools live directly here in a single clean list (no duplicate Admin Panel):
+ *   • Төлөмдөр & Банктар, Тех. колдоо / Чаттар, Колдонуучулар, Жаңылык жарыялоо
+ *   • PDF китеп, Видео, Аудио, Рецепт, Көнүгүү/Тренинг, Макала, Башкаруу
  */
 @Composable
 fun ChatHubScreen(
@@ -71,12 +77,16 @@ fun ChatHubScreen(
     adminPendingReceiptsCount: Int = 0,
     adminUnreadSupportCount: Int = 0,
     adminUsersCount: Int = 0,
+    adminTotalManagedCount: Int = 0,
+    adminNewsCount: Int = 0,
     onOpenNews: () -> Unit,
     onOpenSupport: () -> Unit,
     onOpenAdminSection: (Int) -> Unit,
     contentPadding: PaddingValues
 ) {
+    val v2 = LocalV2Strings.current
     val v3 = LocalV3Strings.current
+    val v4 = LocalV4Strings.current
     val ns = LocalNewsStrings.current
     val sp = LocalSupportStrings.current
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
@@ -151,10 +161,10 @@ fun ChatHubScreen(
                 )
             }
         } else {
-            // Admin direct rows: Төлөмдөр, Чат, Колдонуучулар, Админ панель
+            // Unified admin list directly inside Chat (no separate Admin Panel tab or duplicate screen)
             item {
                 ChatChannelRow(
-                    title = v3.chatAdminPaymentsTitle,
+                    title = v2.adminCatReceiptsBanks,
                     subtitle = v3.chatAdminPaymentsSub,
                     timeLabel = "",
                     unreadCount = adminPendingReceiptsCount,
@@ -195,18 +205,115 @@ fun ChatHubScreen(
                 )
             }
             item {
-                Spacer(Modifier.height(4.dp))
                 ChatChannelRow(
-                    title = v3.chatAdminRowTitle,
+                    title = if (adminNewsCount > 0) "${v2.adminCatNews} ($adminNewsCount)" else v2.adminCatNews,
+                    subtitle = v3.chatNewsSubtitle,
+                    timeLabel = "",
+                    unreadCount = 0,
+                    icon = Icons.Outlined.Campaign,
+                    iconBg = Color(0xFF0891B2).copy(alpha = 0.14f),
+                    iconTint = Color(0xFF0E7490),
+                    badgeColor = Color(0xFF0891B2),
+                    onClick = { onOpenAdminSection(5) }, // SEC_NEWS
+                    testTag = "chat_row_admin_news_publish"
+                )
+            }
+            item {
+                ChatChannelRow(
+                    title = v2.adminCatPdf,
+                    subtitle = "PDF",
+                    timeLabel = "",
+                    unreadCount = 0,
+                    icon = Icons.Outlined.PictureAsPdf,
+                    iconBg = Color(0xFFD97706).copy(alpha = 0.14f),
+                    iconTint = Color(0xFFB45309),
+                    badgeColor = Color(0xFFD97706),
+                    onClick = { onOpenAdminSection(0) }, // SEC_PDF
+                    testTag = "chat_row_admin_pdf"
+                )
+            }
+            item {
+                ChatChannelRow(
+                    title = v2.adminCatVideo,
+                    subtitle = "${v3.videoFormatShorts} • ${v3.videoFormatLong}",
+                    timeLabel = "",
+                    unreadCount = 0,
+                    icon = Icons.Outlined.VideoLibrary,
+                    iconBg = Color(0xFFDC2626).copy(alpha = 0.14f),
+                    iconTint = Color(0xFFB91C1C),
+                    badgeColor = Color(0xFFDC2626),
+                    onClick = { onOpenAdminSection(1) }, // SEC_VIDEO
+                    testTag = "chat_row_admin_video"
+                )
+            }
+            item {
+                ChatChannelRow(
+                    title = v4.adminCatAudio,
+                    subtitle = v4.libSubAudio,
+                    timeLabel = "",
+                    unreadCount = 0,
+                    icon = Icons.Outlined.Headphones,
+                    iconBg = Color(0xFF9333EA).copy(alpha = 0.14f),
+                    iconTint = Color(0xFF7E22CE),
+                    badgeColor = Color(0xFF9333EA),
+                    onClick = { onOpenAdminSection(10) }, // SEC_AUDIO
+                    testTag = "chat_row_admin_audio"
+                )
+            }
+            item {
+                ChatChannelRow(
+                    title = v2.adminCatRecipe,
+                    subtitle = v3.libSubRecipes,
+                    timeLabel = "",
+                    unreadCount = 0,
+                    icon = Icons.Outlined.RestaurantMenu,
+                    iconBg = Color(0xFF059669).copy(alpha = 0.14f),
+                    iconTint = Color(0xFF047857),
+                    badgeColor = Color(0xFF059669),
+                    onClick = { onOpenAdminSection(2) }, // SEC_RECIPE
+                    testTag = "chat_row_admin_recipe"
+                )
+            }
+            item {
+                ChatChannelRow(
+                    title = v2.adminCatExercise,
+                    subtitle = v3.libSubTraining,
+                    timeLabel = "",
+                    unreadCount = 0,
+                    icon = Icons.Outlined.FitnessCenter,
+                    iconBg = Color(0xFF2563EB).copy(alpha = 0.14f),
+                    iconTint = Color(0xFF1D4ED8),
+                    badgeColor = Color(0xFF2563EB),
+                    onClick = { onOpenAdminSection(3) }, // SEC_COURSE
+                    testTag = "chat_row_admin_course"
+                )
+            }
+            item {
+                ChatChannelRow(
+                    title = v2.adminCatArticle,
+                    subtitle = v2.adminCatArticle,
+                    timeLabel = "",
+                    unreadCount = 0,
+                    icon = Icons.AutoMirrored.Outlined.Article,
+                    iconBg = Color(0xFF7C3AED).copy(alpha = 0.14f),
+                    iconTint = Color(0xFF6D28D9),
+                    badgeColor = Color(0xFF7C3AED),
+                    onClick = { onOpenAdminSection(4) }, // SEC_ARTICLE
+                    testTag = "chat_row_admin_article"
+                )
+            }
+            item {
+                ChatChannelRow(
+                    title = if (adminTotalManagedCount > 0) "${v2.adminCatManage} ($adminTotalManagedCount)" else v2.adminCatManage,
                     subtitle = v3.chatAdminRowSub,
                     timeLabel = "",
-                    unreadCount = adminPendingReceiptsCount + adminUnreadSupportCount,
-                    icon = Icons.Outlined.AdminPanelSettings,
-                    iconBg = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
-                    iconTint = MaterialTheme.colorScheme.error,
-                    badgeColor = MaterialTheme.colorScheme.error,
-                    onClick = { onOpenAdminSection(-1) }, // SEC_LAUNCHER
-                    testTag = "chat_row_admin"
+                    unreadCount = 0,
+                    icon = Icons.Outlined.Inventory2,
+                    iconBg = Color(0xFF475569).copy(alpha = 0.14f),
+                    iconTint = Color(0xFF334155),
+                    badgeColor = Color(0xFF475569),
+                    onClick = { onOpenAdminSection(8) }, // SEC_MANAGE
+                    testTag = "chat_row_admin_manage"
                 )
             }
         }

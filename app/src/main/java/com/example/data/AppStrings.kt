@@ -214,7 +214,7 @@ fun stringsFor(language: AppLanguage): AppStrings = when (language) {
 }
 
 val KyStrings = AppStrings(
-    appName = "Чемпион Мен",
+    appName = "Chempion Men",
     appSubtitle = "Тынч, коопсуз жана системалуу программа",
     tabHome = "Башкы",
     tabExercises = "Көнүгүү",
@@ -345,7 +345,7 @@ val KyStrings = AppStrings(
     uploadShareSwitch = "Баарына бөлүшүү (Cloudinary)",
     uploadShareRawHint = "PDF түп нускасы (raw) бир гана жолу сакталат — ашыкча сүрөт түзүлбөй, эң аз орун ээлейт.",
     uploadCloudinaryMissingHint = "Бөлүшүү үчүн AI Studio Secrets бөлүмүнө CLOUDINARY_CLOUD_NAME жана CLOUDINARY_UPLOAD_PRESET кошуңуз. Азырынча телефонуңузда гана сакталат.",
-    uploadSizeWarning10Mb = "Эскертүү: 10 МБ'дан чоң PDF Cloudinary'дын акысыз тарифине сыйбай калышы мүмкүн.",
+    uploadSizeWarning10Mb = "Чоң файлдарды (10 МБ'дан өйдө, 1+ саат видео) Google Drive аркылуу жүктөңүз.",
     uploadConfirmSave = "Кошуу",
     uploadingToCloud = { p -> "Булутка жүктөлүүдө: $p%" },
     uploadCloudSuccess = { t -> "«$t» баарына бөлүшүлдү ✓" },
@@ -412,7 +412,7 @@ val KyStrings = AppStrings(
 )
 
 val RuStrings = AppStrings(
-    appName = "Чемпион Мен",
+    appName = "Chempion Men",
     appSubtitle = "Спокойная, безопасная и системная программа",
     tabHome = "Главная",
     tabExercises = "Тренинг",
@@ -543,7 +543,7 @@ val RuStrings = AppStrings(
     uploadShareSwitch = "Поделиться со всеми (Cloudinary)",
     uploadShareRawHint = "PDF сохраняется один раз в формате raw — без лишних копий страниц и трансформаций, минимум места.",
     uploadCloudinaryMissingHint = "Для публикации добавьте CLOUDINARY_CLOUD_NAME и CLOUDINARY_UPLOAD_PRESET в Secrets AI Studio. Пока файл сохранится только на устройстве.",
-    uploadSizeWarning10Mb = "Внимание: PDF больше 10 МБ может превысить лимит бесплатного тарифа Cloudinary.",
+    uploadSizeWarning10Mb = "Для больших файлов (10+ МБ и видео от 1 часа) используйте Google Drive.",
     uploadConfirmSave = "Добавить",
     uploadingToCloud = { p -> "Загрузка в облако: $p%" },
     uploadCloudSuccess = { t -> "«$t» опубликована для всех ✓" },
@@ -741,7 +741,7 @@ val UzStrings = AppStrings(
     uploadShareSwitch = "Barchaga ulashish (Cloudinary)",
     uploadShareRawHint = "PDF asl ko'rinishida (raw) bir marta saqlanadi — ortiqcha rasmlar yaratilmay, minimal joy egallaydi.",
     uploadCloudinaryMissingHint = "Ulashish uchun AI Studio Secrets bo'limiga CLOUDINARY_CLOUD_NAME va CLOUDINARY_UPLOAD_PRESET qo'shing. Hozircha faqat telefoningizda saqlanadi.",
-    uploadSizeWarning10Mb = "Eslatma: 10 MB dan katta PDF Cloudinary bepul tarif limitidan oshib ketishi mumkin.",
+    uploadSizeWarning10Mb = "Katta fayllar (10 MB dan yuqori, 1+ soatlik video) uchun Google Drive'dan foydalaning.",
     uploadConfirmSave = "Qo'shish",
     uploadingToCloud = { p -> "Bulutga yuklanmoqda: $p%" },
     uploadCloudSuccess = { t -> "«$t» barchaga ulashildi ✓" },

@@ -1135,7 +1135,7 @@ class AppViewModel(
             return
         }
         viewModelScope.launch {
-            val thumb = cloudinaryRepo.createTinyImageThumbBase64(uri, maxWidthPx = 560, quality = 65)
+            val thumb = cloudinaryRepo.createTinyImageThumbBase64(uri, maxWidthPx = 560, quality = 65, maxBase64Chars = 72_000)
             if (thumb.isBlank()) {
                 _toastMessage.value = currentExtended().studioUploadFailed
                 return@launch
@@ -1175,7 +1175,7 @@ class AppViewModel(
     fun sendAdminSupportPhoto(thread: SupportThreadItem, uri: Uri) {
         if (!isAdmin) return
         viewModelScope.launch {
-            val thumb = cloudinaryRepo.createTinyImageThumbBase64(uri, maxWidthPx = 560, quality = 65)
+            val thumb = cloudinaryRepo.createTinyImageThumbBase64(uri, maxWidthPx = 560, quality = 65, maxBase64Chars = 72_000)
             if (thumb.isBlank()) {
                 _toastMessage.value = currentExtended().studioUploadFailed
                 return@launch
@@ -1951,7 +1951,7 @@ class AppViewModel(
                 return@launch
             }
 
-            val pagesRes = cloudinaryRepo.renderAndUploadPdfPages(localPdfFile) { cur, total ->
+            val pagesRes = cloudinaryRepo.renderAndUploadPdfPages(localPdfFile, uniquePrefix = pdf.id) { cur, total ->
                 _mediaUploadProgress.value = cur.toFloat() / total.coerceAtLeast(1).toFloat()
                 _mediaUploadStatusText.value = currentV2().bookUploadingPages(cur, total)
             }
@@ -2068,7 +2068,7 @@ class AppViewModel(
                     onFailure = { Result.failure(it) }
                 )
             } else if (videoSize > 7L * 1024L * 1024L) {
-                val chunkRes = cloudinaryRepo.uploadChunkedFile(tempVideo) { cur, total ->
+                val chunkRes = cloudinaryRepo.uploadChunkedFile(tempVideo, uniquePrefix = videoId) { cur, total ->
                     _mediaUploadProgress.value = cur.toFloat() / total.coerceAtLeast(1).toFloat()
                     _mediaUploadStatusText.value = currentV2().videoUploadingChunks(cur, total)
                 }
@@ -2383,8 +2383,10 @@ class AppViewModel(
             return
         }
         val localId = "cloud_${shared.id}"
+        val cacheFile = pdfRepo.getSharedCacheFile(shared.id)
+        val sizeMismatch = shared.fileSizeBytes > 0L && cacheFile.exists() && cacheFile.length() != shared.fileSizeBytes
         val existingLocal = uiState.value.userPdfs.find { it.id == localId }
-        if (existingLocal != null && pdfRepo.hasSharedCache(shared.id)) {
+        if (!sizeMismatch && existingLocal != null && existingLocal.fileName == cacheFile.name && pdfRepo.hasSharedCache(shared.id)) {
             _openPagedPdfId.value = null
             _openReaderChapterId.value = null
             _openPdfId.value = localId
@@ -2392,8 +2394,11 @@ class AppViewModel(
         }
         if (_downloadingSharedPdfId.value != null) return
         viewModelScope.launch {
-            val cacheFile = pdfRepo.getSharedCacheFile(shared.id)
-            if (cacheFile.exists() && cacheFile.length() > 0L) {
+            if (sizeMismatch) {
+                runCatching { cacheFile.delete() }
+                pdfRepo.removeSharedCache(shared.id)
+            }
+            if (!sizeMismatch && cacheFile.exists() && cacheFile.length() > 0L) {
                 val registered = pdfRepo.registerSharedPdfCache(shared, cacheFile)
                 _openPagedPdfId.value = null
                 _openReaderChapterId.value = null
@@ -2452,6 +2457,26 @@ class AppViewModel(
     fun isVideoCached(videoId: String): Boolean {
         val v = uiState.value.sharedVideos.find { it.id == videoId } ?: return false
         return cloudinaryRepo.hasMediaCache("vid_${v.id}", if (v.chunkCount > 0 || v.driveFileId.isNotBlank()) "mp4" else videoCacheExt(v.videoUrl))
+    }
+
+    /**
+     * Returns an immediately streamable HTTPS URL for Google Drive or single-file videos
+     * so long (1h+) videos begin playing progressively without waiting for a full download.
+     */
+    fun directStreamUrlForVideo(video: SharedVideoItem): String? {
+        val driveId = video.driveFileId.ifBlank {
+            if (GoogleDriveRepository.isDriveUrl(video.videoUrl)) {
+                GoogleDriveRepository.extractDriveId(video.videoUrl)
+            } else ""
+        }
+        if (driveId.isNotBlank()) {
+            return GoogleDriveRepository.buildStreamUrl(driveId)
+        }
+        val url = video.videoUrl.trim()
+        if (video.chunkCount == 0 && url.startsWith("https://")) {
+            return url
+        }
+        return null
     }
 
     suspend fun ensureVideoCached(video: SharedVideoItem, onProgress: (Float) -> Unit): Result<File> {

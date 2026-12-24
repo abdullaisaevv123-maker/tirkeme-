@@ -284,7 +284,12 @@ class CloudinaryPdfRepository(
             }
         }
 
-    suspend fun createTinyImageThumbBase64(uri: Uri, maxWidthPx: Int = 240, quality: Int = 55): String =
+    suspend fun createTinyImageThumbBase64(
+        uri: Uri,
+        maxWidthPx: Int = 240,
+        quality: Int = 55,
+        maxBase64Chars: Int = 50_000
+    ): String =
         withContext(Dispatchers.IO) {
             val ctx = context ?: return@withContext ""
             runCatching {
@@ -294,22 +299,41 @@ class CloudinaryPdfRepository(
                 var sample = 1
                 while (bounds.outWidth / sample > maxWidthPx * 2) sample *= 2
                 val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                val decoded = ctx.contentResolver.openInputStream(uri)?.use {
+                val source = ctx.contentResolver.openInputStream(uri)?.use {
                     BitmapFactory.decodeStream(it, null, opts)
                 } ?: return@runCatching ""
-                val ratio = decoded.height.toFloat() / decoded.width.toFloat().coerceAtLeast(1f)
-                val targetW = decoded.width.coerceAtMost(maxWidthPx).coerceAtLeast(1)
-                val targetH = (targetW * ratio).toInt().coerceAtLeast(1)
-                val scaled = if (targetW < decoded.width) {
-                    Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
-                        if (it !== decoded) decoded.recycle()
+
+                val widthSteps = listOf(maxWidthPx, 440, 340, 260, 200)
+                    .map { it.coerceAtMost(source.width).coerceAtLeast(1) }
+                    .distinct()
+                val qualitySteps = listOf(quality, 55, 42, 32, 24)
+                    .map { it.coerceIn(18, 92) }
+                    .distinct()
+
+                try {
+                    for (targetW in widthSteps) {
+                        val ratio = source.height.toFloat() / source.width.toFloat().coerceAtLeast(1f)
+                        val targetH = (targetW * ratio).toInt().coerceAtLeast(1)
+                        val scaled = if (targetW < source.width) {
+                            Bitmap.createScaledBitmap(source, targetW, targetH, true)
+                        } else source
+                        try {
+                            for (q in qualitySteps) {
+                                val baos = ByteArrayOutputStream()
+                                scaled.compress(Bitmap.CompressFormat.JPEG, q, baos)
+                                val encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                                if (encoded.length <= maxBase64Chars) {
+                                    return@runCatching encoded
+                                }
+                            }
+                        } finally {
+                            if (scaled !== source) scaled.recycle()
+                        }
                     }
-                } else decoded
-                val baos = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-                scaled.recycle()
-                val encoded = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-                if (encoded.length <= 50_000) encoded else ""
+                    ""
+                } finally {
+                    source.recycle()
+                }
             }.getOrDefault("")
         }
 
@@ -451,6 +475,7 @@ class CloudinaryPdfRepository(
         folder: String = "mashyguu_book_pages",
         targetWidthPx: Int = 1080,
         jpegQuality: Int = 78,
+        uniquePrefix: String = "",
         onPageProgress: (current: Int, total: Int) -> Unit = { _, _ -> }
     ): Result<List<String>> = withContext(Dispatchers.IO) {
         runCatching {
@@ -458,13 +483,16 @@ class CloudinaryPdfRepository(
             val ctx = context ?: throw IllegalStateException("Context required")
             val pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
             val urls = mutableListOf<String>()
-            val tempDir = File(ctx.cacheDir, "pdf_pages_up_${System.currentTimeMillis()}").apply { mkdirs() }
+            val safePrefix = uniquePrefix.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(24)
+                .ifBlank { "b${System.currentTimeMillis().toString(36)}" }
+            val runTag = java.util.UUID.randomUUID().toString().replace("-", "").take(6)
+            val tempDir = File(ctx.cacheDir, "pdf_pages_up_${safePrefix}_$runTag").apply { mkdirs() }
             try {
                 PdfRenderer(pfd).use { renderer ->
                     val total = renderer.pageCount
                     require(total > 0) { "PDF has 0 pages" }
                     for (idx in 0 until total) {
-                        val pageFile = File(tempDir, "page_$idx.jpg")
+                        val pageFile = File(tempDir, "${safePrefix}_p${idx}_${runTag}.jpg")
                         renderer.openPage(idx).use { page ->
                             val scale = targetWidthPx.toFloat() / page.width.coerceAtLeast(1).toFloat()
                             val w = targetWidthPx.coerceIn(480, 1440)
@@ -512,6 +540,7 @@ class CloudinaryPdfRepository(
         file: File,
         folder: String = "mashyguu_video_chunks",
         chunkSizeBytes: Int = CHUNK_SIZE_BYTES,
+        uniquePrefix: String = "",
         onChunkProgress: (current: Int, total: Int) -> Unit = { _, _ -> }
     ): Result<List<String>> = withContext(Dispatchers.IO) {
         runCatching {
@@ -520,13 +549,16 @@ class CloudinaryPdfRepository(
             val totalLen = file.length()
             require(totalLen > 0L) { "Empty file" }
             val totalChunks = ((totalLen + chunkSizeBytes - 1L) / chunkSizeBytes).toInt().coerceAtLeast(1)
-            val tempDir = File(ctx.cacheDir, "vid_chunks_${System.currentTimeMillis()}").apply { mkdirs() }
+            val safePrefix = uniquePrefix.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(24)
+                .ifBlank { "v${System.currentTimeMillis().toString(36)}" }
+            val runTag = java.util.UUID.randomUUID().toString().replace("-", "").take(6)
+            val tempDir = File(ctx.cacheDir, "vid_chunks_${safePrefix}_$runTag").apply { mkdirs() }
             val urls = mutableListOf<String>()
             try {
                 val buf = ByteArray(64 * 1024)
                 FileInputStream(file).use { input ->
                     for (idx in 0 until totalChunks) {
-                        val partFile = File(tempDir, "part_$idx.bin")
+                        val partFile = File(tempDir, "${safePrefix}_c${idx}_${runTag}.bin")
                         var remaining = chunkSizeBytes.toLong()
                         FileOutputStream(partFile).use { out ->
                             while (remaining > 0L) {
@@ -651,6 +683,6 @@ class CloudinaryPdfRepository(
         private val CLOUD_NAME_REGEX = Regex("^[a-zA-Z0-9_-]{2,64}$")
         const val FREE_TIER_MAX_BYTES = 10L * 1024L * 1024L // 10 MB Cloudinary free raw upload limit
         const val CHUNK_SIZE_BYTES = 7 * 1024 * 1024 // 7 MB safe segment size
-        const val MAX_UPLOAD_BYTES = 200L * 1024L * 1024L
+        const val MAX_UPLOAD_BYTES = 2048L * 1024L * 1024L // 2 GB max for long videos / Drive fallback
     }
 }

@@ -145,7 +145,7 @@ class PdfLibraryRepository(
         withContext(Dispatchers.IO) {
             if (pageIndex < 0 || pageIndex >= pdf.pageCount) return@withContext null
             val safeWidth = targetWidthPx.coerceIn(600, 1440)
-            val cacheKey = "${pdf.id}_${pageIndex}_$safeWidth"
+            val cacheKey = "${pdf.id}_${pdf.fileName}_${pageIndex}_$safeWidth"
             pageCache.get(cacheKey)?.let { cached ->
                 if (!cached.isRecycled) return@withContext cached
             }
@@ -223,9 +223,17 @@ class PdfLibraryRepository(
         }.getOrDefault("")
     }
 
+    fun evictPdfPageCache(pdfId: String) {
+        val prefix = "${pdfId}_"
+        pageCache.snapshot().keys
+            .filter { it.startsWith(prefix) }
+            .forEach { pageCache.remove(it) }
+    }
+
     suspend fun registerSharedPdfCache(shared: SharedPdfItem, cachedFile: File): UserPdfEntity =
         withContext(Dispatchers.IO) {
             val localId = "cloud_${shared.id}"
+            evictPdfPageCache(localId)
             var pageCount = shared.pageCount.coerceAtLeast(1)
             var thumbName = ""
             runCatching {
@@ -253,6 +261,7 @@ class PdfLibraryRepository(
 
     suspend fun removeSharedCache(sharedId: String) = withContext(Dispatchers.IO) {
         val localId = "cloud_$sharedId"
+        evictPdfPageCache(localId)
         runCatching { getSharedCacheFile(sharedId).delete() }
         runCatching { safeChildFile("${localId}_thumb.jpg").delete() }
         dao.deleteUserPdf(localId)

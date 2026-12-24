@@ -70,15 +70,15 @@ fun FloatingNavBar(
     val ex = LocalExtendedStrings.current
     val v3 = LocalV3Strings.current
     val v4 = LocalV4Strings.current
-    val tabs = remember(isAdmin) {
-        if (isAdmin) AppTab.entries else AppTab.entries.filter { it != AppTab.ADMIN }
+    val tabs = remember {
+        AppTab.entries.filter { it != AppTab.ADMIN }
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = if (isAdmin) 10.dp else 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -148,7 +148,7 @@ fun FloatingNavBar(
                             shape = CircleShape,
                             color = ringColor,
                             border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
-                            modifier = Modifier.size(if (isAdmin) 40.dp else 44.dp)
+                            modifier = Modifier.size(44.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (tab == AppTab.CHAT && chatBadgeCount > 0) {
