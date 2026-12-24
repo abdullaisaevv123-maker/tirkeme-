@@ -119,8 +119,6 @@ fun TrainingScreen(
     val v2 = LocalV2Strings.current
     val w = LocalWalletStrings.current
 
-    var isMainProgramOpen by remember { mutableStateOf(false) }
-    var programSubTab by remember { mutableIntStateOf(0) } // 0 = Steps/Timer, 1 = 5-week plan & journal
     var detailCourse by remember(initialSelectedCourse) { mutableStateOf(initialSelectedCourse) }
     var pendingDelete by remember { mutableStateOf<SharedCourseItem?>(null) }
 
@@ -152,80 +150,6 @@ fun TrainingScreen(
         return
     }
 
-    if (isMainProgramOpen) {
-        BackHandler { isMainProgramOpen = false }
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = 8.dp,
-                        end = 16.dp,
-                        top = contentPadding.calculateTopPadding() + 8.dp,
-                        bottom = 6.dp
-                    ),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { isMainProgramOpen = false }) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.back)
-                }
-                Text(
-                    text = v2.trainingMainCardTitle,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            SingleChoiceSegmentedButtonRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-            ) {
-                SegmentedButton(
-                    selected = programSubTab == 0,
-                    onClick = { programSubTab = 0 },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2)
-                ) { Text(ex.trainingSegExercises) }
-                SegmentedButton(
-                    selected = programSubTab == 1,
-                    onClick = { programSubTab = 1 },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2)
-                ) { Text(ex.trainingSegSchedule) }
-            }
-            if (programSubTab == 0) {
-                ExercisesScreen(
-                    language = uiState.prefs.language,
-                    onStartStepTimer = onStartStepTimer,
-                    onStartFullSession = onStartFullSession,
-                    onOpenBreathing = onOpenBreathing,
-                    contentPadding = PaddingValues(
-                        top = 0.dp,
-                        bottom = contentPadding.calculateBottomPadding() + 84.dp
-                    )
-                )
-            } else {
-                ScheduleScreen(
-                    uiState = uiState,
-                    onToggleDay = onToggleDay,
-                    onStartFullSession = onStartFullSession,
-                    onAddMeasurement = onAddMeasurement,
-                    onDeleteMeasurement = onDeleteMeasurement,
-                    contentPadding = PaddingValues(
-                        top = 0.dp,
-                        bottom = contentPadding.calculateBottomPadding() + 84.dp
-                    )
-                )
-            }
-        }
-        return
-    }
-
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -249,74 +173,43 @@ fun TrainingScreen(
             }
         }
 
-        // #1 Hero Card: "Мүчөнү чоңойтуу көнүгүүсү" (all 5-week plan, timers, breathing & journal inside!)
-        item {
-            Card(
-                shape = RoundedCornerShape(28.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { isMainProgramOpen = true }
-                    .testTag("training_main_program_card")
-            ) {
+        // Admin-uploaded modular courses section
+        if (visibleCourses.isEmpty()) {
+            item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(Color(0xFF0E3D36), Color(0xFF176054), Color(0xFF0A2A25))
-                            )
-                        )
-                        .padding(22.dp)
+                        .padding(vertical = 72.dp, horizontal = 24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         Surface(
                             shape = CircleShape,
-                            color = Color(0xFFD4AF37).copy(alpha = 0.22f),
-                            modifier = Modifier.size(54.dp)
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.size(74.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     Icons.Outlined.FitnessCenter,
                                     contentDescription = null,
-                                    tint = Color(0xFFFFD54F),
-                                    modifier = Modifier.size(28.dp)
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(34.dp)
                                 )
                             }
                         }
                         Text(
-                            text = v2.trainingMainCardTitle,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
+                            text = v2.trainingCoursesEmpty,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Text(
-                            text = v2.trainingMainCardSub,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                        Button(
-                            onClick = { isMainProgramOpen = true },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFD4AF37),
-                                contentColor = Color(0xFF1A1405)
-                            ),
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(v2.trainingMainCardCta, fontWeight = FontWeight.ExtraBold)
-                            Spacer(Modifier.width(4.dp))
-                            Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
                     }
                 }
             }
-        }
-
-        // Admin-uploaded courses section
-        if (visibleCourses.isNotEmpty()) {
+        } else {
             item {
                 Text(
                     text = v2.trainingCoursesTitle,

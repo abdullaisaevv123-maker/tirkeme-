@@ -1276,6 +1276,24 @@ class AppViewModel(
     suspend fun listDriveFolderFiles(accessToken: String, folderId: String): Result<List<DriveFileSummary>> =
         driveRepo.listFilesInFolder(accessToken, folderId)
 
+    suspend fun listDriveSubfolders(accessToken: String, parentFolderId: String?): Result<List<DriveFileSummary>> =
+        driveRepo.listSubfolders(accessToken, parentFolderId)
+
+    suspend fun createDriveSubfolder(accessToken: String, folderName: String, parentFolderId: String?): Result<DriveFileSummary> =
+        driveRepo.createFolder(accessToken, folderName, parentFolderId)
+
+    private fun formatUploadProgressText(progress: Float, totalBytes: Long): String {
+        val pct = (progress.coerceIn(0f, 1f) * 100f).toInt()
+        if (totalBytes <= 0L) return "$pct%"
+        val totalMb = totalBytes / 1_048_576.0
+        val doneMb = (totalBytes * progress.coerceIn(0f, 1f)) / 1_048_576.0
+        return if (totalMb >= 10.0) {
+            "$pct% • ${doneMb.toInt()} / ${totalMb.toInt()} MB"
+        } else {
+            "$pct% • %.1f / %.1f MB".format(doneMb, totalMb)
+        }
+    }
+
     private fun resolvedDriveFolderId(): String? {
         val fromCloud = uiState.value.driveConnections
             .find { it.email.equals(userEmail, ignoreCase = true) }?.folderId
@@ -2141,6 +2159,8 @@ class AppViewModel(
                 return@launch
             }
 
+            val pdfTotalBytes = localPdfFile.length()
+            _mediaUploadStatusText.value = formatUploadProgressText(0f, pdfTotalBytes)
             val upRes = driveRepo.uploadWithFolderRecovery(
                 accessToken = driveToken,
                 file = localPdfFile,
@@ -2150,6 +2170,7 @@ class AppViewModel(
                 onFolderRecovered = { folder -> saveDriveConnection(folder.id, folder.name) }
             ) { p ->
                 _mediaUploadProgress.value = p
+                _mediaUploadStatusText.value = formatUploadProgressText(p, pdfTotalBytes)
             }
             if (upRes.isSuccess) {
                 val fileId = upRes.getOrThrow().id
@@ -2201,6 +2222,7 @@ class AppViewModel(
             _mediaUploadProgress.value = 0f
             _mediaUploadStatusText.value = null
 
+            _mediaUploadStatusText.value = "Файл даярдалууда..."
             val info = cloudinaryRepo.inspectMediaUri(videoUri).getOrNull()
             val ext = info?.extension ?: "mp4"
             val mime = info?.mimeType?.ifBlank { "video/mp4" } ?: "video/mp4"
@@ -2208,6 +2230,7 @@ class AppViewModel(
             if (tempVideo == null) {
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
+                _mediaUploadStatusText.value = null
                 _toastMessage.value = currentExtended().studioUploadFailed
                 return@launch
             }
@@ -2231,6 +2254,7 @@ class AppViewModel(
                 return@launch
             }
 
+            _mediaUploadStatusText.value = formatUploadProgressText(0f, videoSize)
             val upRes = driveRepo.uploadWithFolderRecovery(
                 accessToken = driveToken,
                 file = tempVideo,
@@ -2240,6 +2264,7 @@ class AppViewModel(
                 onFolderRecovered = { folder -> saveDriveConnection(folder.id, folder.name) }
             ) { p ->
                 _mediaUploadProgress.value = p
+                _mediaUploadStatusText.value = formatUploadProgressText(p, videoSize)
             }
             tempVideo.delete()
             val publishResult: Result<Unit> = upRes.fold(
@@ -2731,6 +2756,7 @@ class AppViewModel(
             var finalSize = 0L
 
             if (finalDriveId.isBlank() && audioUri != null) {
+                _mediaUploadStatusText.value = "Файл даярдалууда..."
                 val info = cloudinaryRepo.inspectMediaUri(audioUri).getOrNull()
                 val ext = info?.extension?.ifBlank { "mp3" } ?: "mp3"
                 val mime = info?.mimeType?.ifBlank { "audio/mpeg" } ?: "audio/mpeg"
@@ -2739,6 +2765,7 @@ class AppViewModel(
                     finalSize = tempAudio.length()
                     val token = _driveAccessToken.value
                     if (!token.isNullOrBlank()) {
+                        _mediaUploadStatusText.value = formatUploadProgressText(0f, finalSize)
                         val up = driveRepo.uploadWithFolderRecovery(
                             accessToken = token,
                             file = tempAudio,
@@ -2748,6 +2775,7 @@ class AppViewModel(
                             onFolderRecovered = { folder -> saveDriveConnection(folder.id, folder.name) }
                         ) { p ->
                             _mediaUploadProgress.value = p
+                            _mediaUploadStatusText.value = formatUploadProgressText(p, finalSize)
                         }
                         if (up.isSuccess) {
                             finalDriveId = up.getOrThrow().id
@@ -2756,6 +2784,7 @@ class AppViewModel(
                             tempAudio.delete()
                             _isUploadingMedia.value = false
                             _mediaUploadProgress.value = null
+                            _mediaUploadStatusText.value = null
                             _toastMessage.value = formatUploadError(up.exceptionOrNull() ?: Exception("Drive audio error"))
                             return@launch
                         }
@@ -2763,6 +2792,7 @@ class AppViewModel(
                         tempAudio.delete()
                         _isUploadingMedia.value = false
                         _mediaUploadProgress.value = null
+                        _mediaUploadStatusText.value = null
                         _toastMessage.value = "Биринчи Google Дискти туташтырыңыз."
                         return@launch
                     }

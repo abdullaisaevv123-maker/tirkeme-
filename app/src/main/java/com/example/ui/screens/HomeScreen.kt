@@ -519,14 +519,13 @@ fun HomeScreen(
                     Column {
                         val decoded = bmp
                         if (decoded != null && !decoded.isRecycled) {
-                            val ratio = (decoded.width.toFloat() / decoded.height.coerceAtLeast(1).toFloat()).coerceIn(0.85f, 2.2f)
                             Image(
                                 bitmap = decoded.asImageBitmap(),
                                 contentDescription = article.title,
-                                contentScale = ContentScale.Fit,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(ratio)
+                                    .aspectRatio(3f / 4f)
                                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
                             )
                         }

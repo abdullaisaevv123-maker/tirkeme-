@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
@@ -112,6 +114,7 @@ import java.io.File
  * 3. Рецепт (Recipes)
  * 4. Видео (Long-format videos uploaded in chunks, with likes & comments)
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryHubScreen(
     selectedSubTab: LibrarySubTab,
@@ -182,6 +185,39 @@ fun LibraryHubScreen(
     var showExerciseEditor by remember { mutableStateOf(false) }
     var editingExercise by remember { mutableStateOf<ExerciseTimerItem?>(null) }
 
+    var isSectionOpen by remember {
+        mutableStateOf(
+            initialSelectedCourse != null ||
+                initialSelectedRecipe != null ||
+                initialSelectedLongVideo != null ||
+                initialSelectedExercise != null
+        )
+    }
+
+    LaunchedEffect(
+        initialSelectedCourse?.id,
+        initialSelectedRecipe?.id,
+        initialSelectedLongVideo?.id,
+        initialSelectedExercise?.id
+    ) {
+        if (initialSelectedCourse != null ||
+            initialSelectedRecipe != null ||
+            initialSelectedLongVideo != null ||
+            initialSelectedExercise != null
+        ) {
+            isSectionOpen = true
+        }
+    }
+
+    val sectionTitle = when (selectedSubTab) {
+        LibrarySubTab.BOOKS -> v3.libSubBooks
+        LibrarySubTab.TRAINING -> v3.libSubTraining
+        LibrarySubTab.RECIPES -> v3.libSubRecipes
+        LibrarySubTab.VIDEOS -> v3.libSubVideos
+        LibrarySubTab.AUDIO -> v4.libSubAudio
+        LibrarySubTab.EXERCISES -> "Көнүгүү"
+    }
+
     if (playingVideo != null) {
         val video = playingVideo!!
         val likes = videoLikesMap[video.id].orEmpty()
@@ -206,89 +242,152 @@ fun LibraryHubScreen(
         return
     }
 
+    if (!isSectionOpen) {
+        // Centered, balanced flagship hub (Китеп, Тренинг, Рецепт, Видео, Аудио, Көнүгүү)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = contentPadding.calculateTopPadding() + 24.dp,
+                    bottom = contentPadding.calculateBottomPadding() + 112.dp
+                ),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = v3.tabLibrary,
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Керектүү бөлүмдү тандаңыз",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(28.dp))
+
+            val openTile: (LibrarySubTab) -> Unit = { tab ->
+                onSelectSubTab(tab)
+                isSectionOpen = true
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    LibraryHubCenterCard(
+                        label = v3.libSubBooks,
+                        count = visibleSharedPdfs.size,
+                        icon = Icons.Outlined.MenuBook,
+                        accentColor = Color(0xFF0F766E),
+                        onClick = { openTile(LibrarySubTab.BOOKS) },
+                        testTag = "lib_subtab_books",
+                        modifier = Modifier.weight(1f)
+                    )
+                    LibraryHubCenterCard(
+                        label = v3.libSubTraining,
+                        count = visibleCourses.size,
+                        icon = Icons.Outlined.FitnessCenter,
+                        accentColor = Color(0xFF2563EB),
+                        onClick = { openTile(LibrarySubTab.TRAINING) },
+                        testTag = "lib_subtab_training",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    LibraryHubCenterCard(
+                        label = v3.libSubRecipes,
+                        count = recipes.size,
+                        icon = Icons.Outlined.RestaurantMenu,
+                        accentColor = Color(0xFFEA580C),
+                        onClick = { openTile(LibrarySubTab.RECIPES) },
+                        testTag = "lib_subtab_recipes",
+                        modifier = Modifier.weight(1f)
+                    )
+                    LibraryHubCenterCard(
+                        label = v3.libSubVideos,
+                        count = longVideos.size,
+                        icon = Icons.Outlined.VideoLibrary,
+                        accentColor = Color(0xFF7C3AED),
+                        onClick = { openTile(LibrarySubTab.VIDEOS) },
+                        testTag = "lib_subtab_videos",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    LibraryHubCenterCard(
+                        label = v4.libSubAudio,
+                        count = audios.size,
+                        icon = Icons.Outlined.Headphones,
+                        accentColor = Color(0xFF0284C7),
+                        onClick = { openTile(LibrarySubTab.AUDIO) },
+                        testTag = "lib_subtab_audio",
+                        modifier = Modifier.weight(1f)
+                    )
+                    LibraryHubCenterCard(
+                        label = "Көнүгүү",
+                        count = exercises.size + 1,
+                        icon = Icons.Outlined.Timer,
+                        accentColor = Color(0xFFD97706),
+                        onClick = { openTile(LibrarySubTab.EXERCISES) },
+                        testTag = "lib_subtab_exercises",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    // Full-screen section view with clean back arrow
+    BackHandler { isSectionOpen = false }
+
+    val hasNestedDetail = (selectedSubTab == LibrarySubTab.TRAINING && initialSelectedCourse != null) ||
+        (selectedSubTab == LibrarySubTab.RECIPES && initialSelectedRecipe != null) ||
+        (selectedSubTab == LibrarySubTab.EXERCISES && initialSelectedExercise != null)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(top = contentPadding.calculateTopPadding() + 8.dp)
     ) {
-        Text(
-            text = v3.tabLibrary,
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                LibraryCategoryTile(
-                    label = v3.libSubBooks,
-                    count = visibleSharedPdfs.size,
-                    icon = Icons.Outlined.MenuBook,
-                    selected = selectedSubTab == LibrarySubTab.BOOKS,
-                    onClick = { onSelectSubTab(LibrarySubTab.BOOKS) },
-                    testTag = "lib_subtab_books",
-                    modifier = Modifier.weight(1f)
+        if (!hasNestedDetail) {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = sectionTitle,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = { isSectionOpen = false },
+                        modifier = Modifier.testTag("library_section_back_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Артка"
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
                 )
-                LibraryCategoryTile(
-                    label = v3.libSubTraining,
-                    count = visibleCourses.size,
-                    icon = Icons.Outlined.FitnessCenter,
-                    selected = selectedSubTab == LibrarySubTab.TRAINING,
-                    onClick = { onSelectSubTab(LibrarySubTab.TRAINING) },
-                    testTag = "lib_subtab_training",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                LibraryCategoryTile(
-                    label = v3.libSubRecipes,
-                    count = recipes.size,
-                    icon = Icons.Outlined.RestaurantMenu,
-                    selected = selectedSubTab == LibrarySubTab.RECIPES,
-                    onClick = { onSelectSubTab(LibrarySubTab.RECIPES) },
-                    testTag = "lib_subtab_recipes",
-                    modifier = Modifier.weight(1f)
-                )
-                LibraryCategoryTile(
-                    label = v3.libSubVideos,
-                    count = longVideos.size,
-                    icon = Icons.Outlined.VideoLibrary,
-                    selected = selectedSubTab == LibrarySubTab.VIDEOS,
-                    onClick = { onSelectSubTab(LibrarySubTab.VIDEOS) },
-                    testTag = "lib_subtab_videos",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                LibraryCategoryTile(
-                    label = v4.libSubAudio,
-                    count = audios.size,
-                    icon = Icons.Outlined.Headphones,
-                    selected = selectedSubTab == LibrarySubTab.AUDIO,
-                    onClick = { onSelectSubTab(LibrarySubTab.AUDIO) },
-                    testTag = "lib_subtab_audio",
-                    modifier = Modifier.weight(1f)
-                )
-                LibraryCategoryTile(
-                    label = "Көнүгүү",
-                    count = exercises.size,
-                    icon = Icons.Outlined.Timer,
-                    selected = selectedSubTab == LibrarySubTab.EXERCISES,
-                    onClick = { onSelectSubTab(LibrarySubTab.EXERCISES) },
-                    testTag = "lib_subtab_exercises",
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            )
         }
 
         val childPadding = PaddingValues(
-            top = 0.dp,
+            top = if (hasNestedDetail) contentPadding.calculateTopPadding() else 0.dp,
             bottom = contentPadding.calculateBottomPadding()
         )
 
@@ -368,6 +467,7 @@ fun LibraryHubScreen(
                 )
                 LibrarySubTab.EXERCISES -> ExerciseTimerHubContent(
                     language = uiState.prefs.language,
+                    uiState = uiState,
                     exercises = exercises,
                     logs = exerciseLogs,
                     isAdmin = isAdmin,
@@ -384,6 +484,12 @@ fun LibraryHubScreen(
                     onDeleteExercise = onDeleteExercise,
                     onLogCompleted = onLogExerciseCompleted,
                     onDeleteLog = onDeleteExerciseLog,
+                    onStartStepTimer = onStartStepTimer,
+                    onStartFullSession = onStartFullSession,
+                    onOpenBreathing = onOpenBreathing,
+                    onToggleDay = onToggleDay,
+                    onAddMeasurement = onAddMeasurement,
+                    onDeleteMeasurement = onDeleteMeasurement,
                     contentPadding = childPadding
                 )
             }
@@ -407,7 +513,7 @@ fun LibraryHubScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Add,
-                        contentDescription = v3.tabLibrary
+                        contentDescription = sectionTitle
                     )
                 }
             }
@@ -432,64 +538,74 @@ fun LibraryHubScreen(
 }
 
 @Composable
-private fun LibraryCategoryTile(
+private fun LibraryHubCenterCard(
     label: String,
     count: Int,
     icon: ImageVector,
-    selected: Boolean,
+    accentColor: Color,
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-        ),
-        tonalElevation = if (selected) 3.dp else 1.dp,
+        shape = RoundedCornerShape(26.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.22f)),
+        tonalElevation = 2.dp,
+        shadowElevation = 2.dp,
         modifier = modifier
-            .height(56.dp)
+            .aspectRatio(1.05f)
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.size(36.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            accentColor.copy(alpha = 0.08f),
+                            Color.Transparent
+                        )
                     )
-                }
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+                )
+                .padding(16.dp)
+        ) {
             PillBadge(
                 text = "$count",
-                containerColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                containerColor = accentColor.copy(alpha = 0.14f),
+                contentColor = accentColor,
+                modifier = Modifier.align(Alignment.TopEnd)
             )
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = accentColor.copy(alpha = 0.16f),
+                    modifier = Modifier.size(62.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = accentColor,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

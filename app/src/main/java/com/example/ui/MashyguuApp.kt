@@ -371,6 +371,8 @@ fun MashyguuApp(
                     onDriveAccessToken = { viewModel.setDriveAccessToken(it) },
                     onEnsureDriveFolder = { tok, name -> viewModel.ensureDriveFolder(tok, name) },
                     onListDriveFiles = { tok, folderId -> viewModel.listDriveFolderFiles(tok, folderId) },
+                    onListDriveSubfolders = { tok, parentId -> viewModel.listDriveSubfolders(tok, parentId) },
+                    onCreateDriveSubfolder = { tok, name, parentId -> viewModel.createDriveSubfolder(tok, name, parentId) },
                     onSaveDriveConnection = { folderId, folderName -> viewModel.saveDriveConnection(folderId, folderName) },
                     onGrantAdmin = { email, name -> viewModel.grantCoAdmin(email, name) },
                     onRevokeAdmin = { email -> viewModel.revokeCoAdmin(email) },

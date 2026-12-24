@@ -275,7 +275,7 @@ class CloudinaryPdfRepository(
                 val target = File(dir, "${safePrefix}_${System.currentTimeMillis()}.$safeExt")
                 ctx.contentResolver.openInputStream(uri)?.use { input ->
                     FileOutputStream(target).use { output ->
-                        input.copyTo(output, bufferSize = 32 * 1024)
+                        input.copyTo(output, bufferSize = 256 * 1024)
                         output.flush()
                     }
                 } ?: error("Cannot read selected file")

@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Pause
@@ -42,8 +43,10 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
@@ -84,6 +87,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -103,9 +107,12 @@ import com.example.data.ExerciseScheduleHelper
 import com.example.data.ExerciseScheduleMode
 import com.example.data.ExerciseTimerItem
 import com.example.data.LocalAppStrings
+import com.example.data.LocalExtendedStrings
+import com.example.data.LocalV2Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.PurchaseItem
 import com.example.data.UploadContentType
+import com.example.ui.MainUiState
 import com.example.ui.components.PillBadge
 import kotlinx.coroutines.delay
 import java.util.Calendar
@@ -209,6 +216,7 @@ private fun hubStrings(lang: AppLanguage): ExerciseHubStrings = when (lang) {
 @Composable
 fun ExerciseTimerHubContent(
     language: AppLanguage,
+    uiState: MainUiState? = null,
     exercises: List<ExerciseTimerItem>,
     logs: List<ExerciseLogItem>,
     isAdmin: Boolean,
@@ -222,15 +230,94 @@ fun ExerciseTimerHubContent(
     onDeleteExercise: (ExerciseTimerItem) -> Unit,
     onLogCompleted: (ExerciseTimerItem, durationSec: Int, stepsCompleted: Int) -> Unit,
     onDeleteLog: (ExerciseLogItem) -> Unit,
+    onStartStepTimer: (Int) -> Unit = {},
+    onStartFullSession: () -> Unit = {},
+    onOpenBreathing: () -> Unit = {},
+    onToggleDay: (Int, Int) -> Unit = { _, _ -> },
+    onAddMeasurement: (Float, Float, String) -> Unit = { _, _, _ -> },
+    onDeleteMeasurement: (String) -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val t = hubStrings(language)
     val s = LocalAppStrings.current
+    val exStrings = LocalExtendedStrings.current
+    val v2 = LocalV2Strings.current
     val w = LocalWalletStrings.current
     var subTab by remember { mutableIntStateOf(0) } // 0 = Exercises, 1 = History
+    var isMainProgramOpen by remember { mutableStateOf(false) }
+    var programSubTab by remember { mutableIntStateOf(0) }
     var detailExercise by remember(initialSelectedExercise) { mutableStateOf(initialSelectedExercise) }
     var runningExercise by remember { mutableStateOf<ExerciseTimerItem?>(null) }
     var pendingDelete by remember { mutableStateOf<ExerciseTimerItem?>(null) }
+
+    if (isMainProgramOpen && uiState != null) {
+        BackHandler { isMainProgramOpen = false }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { isMainProgramOpen = false }) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.back)
+                }
+                Text(
+                    text = v2.trainingMainCardTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                SegmentedButton(
+                    selected = programSubTab == 0,
+                    onClick = { programSubTab = 0 },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2)
+                ) { Text(exStrings.trainingSegExercises) }
+                SegmentedButton(
+                    selected = programSubTab == 1,
+                    onClick = { programSubTab = 1 },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2)
+                ) { Text(exStrings.trainingSegSchedule) }
+            }
+            if (programSubTab == 0) {
+                ExercisesScreen(
+                    language = uiState.prefs.language,
+                    onStartStepTimer = onStartStepTimer,
+                    onStartFullSession = onStartFullSession,
+                    onOpenBreathing = onOpenBreathing,
+                    contentPadding = PaddingValues(
+                        top = 0.dp,
+                        bottom = contentPadding.calculateBottomPadding() + 84.dp
+                    )
+                )
+            } else {
+                ScheduleScreen(
+                    uiState = uiState,
+                    onToggleDay = onToggleDay,
+                    onStartFullSession = onStartFullSession,
+                    onAddMeasurement = onAddMeasurement,
+                    onDeleteMeasurement = onDeleteMeasurement,
+                    contentPadding = PaddingValues(
+                        top = 0.dp,
+                        bottom = contentPadding.calculateBottomPadding() + 84.dp
+                    )
+                )
+            }
+        }
+        return
+    }
 
     if (runningExercise != null) {
         IntervalExerciseTimerScreen(
@@ -307,46 +394,108 @@ fun ExerciseTimerHubContent(
         }
 
         if (subTab == 0) {
-            if (exercises.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 32.dp, end = 32.dp, bottom = contentPadding.calculateBottomPadding() + 80.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.size(72.dp)
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 6.dp,
+                    bottom = contentPadding.calculateBottomPadding() + 110.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Flagship "Мүчөнү чоңойтуу көнүгүүсү" moved here from Training
+                if (uiState != null) {
+                    item(key = "flagship_main_program") {
+                        Card(
+                            shape = RoundedCornerShape(26.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { isMainProgramOpen = true }
+                                .testTag("exercises_main_program_card")
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(Color(0xFF0E3D36), Color(0xFF176054), Color(0xFF0A2A25))
+                                        )
+                                    )
+                                    .padding(20.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(0xFFD4AF37).copy(alpha = 0.22f),
+                                        modifier = Modifier.size(50.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Outlined.FitnessCenter,
+                                                contentDescription = null,
+                                                tint = Color(0xFFFFD54F),
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = v2.trainingMainCardTitle,
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = v2.trainingMainCardSub,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.White.copy(alpha = 0.85f)
+                                    )
+                                    Button(
+                                        onClick = { isMainProgramOpen = true },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFFD4AF37),
+                                            contentColor = Color(0xFF1A1405)
+                                        ),
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(v2.trainingMainCardCta, fontWeight = FontWeight.ExtraBold)
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (exercises.isEmpty()) {
+                    item(key = "empty_custom_exercises") {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Icon(
                                     Icons.Outlined.Timer,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(32.dp)
                                 )
+                                Text(t.emptyTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                                Text(t.emptySub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                             }
                         }
-                        Text(t.emptyTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                        Text(t.emptySub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                     }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 6.dp,
-                        bottom = contentPadding.calculateBottomPadding() + 110.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                } else {
                     items(exercises, key = { it.id }) { item ->
                         val unlocked = isAdmin || item.priceKgs == 0 ||
                             purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.EXERCISE, item.id))
@@ -839,13 +988,13 @@ private fun IntervalExerciseTimerScreen(
                     }
                 }
 
-                // Giant Timer Ring
+                // Giant Full-Screen Timer Ring
                 Box(
-                    modifier = Modifier.size(260.dp),
+                    modifier = Modifier.size(296.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val strokeW = 16.dp.toPx()
+                        val strokeW = 18.dp.toPx()
                         val arcSize = size.minDimension - strokeW
                         val topLeft = Offset((size.width - arcSize) / 2f, (size.height - arcSize) / 2f)
                         drawArc(
@@ -871,15 +1020,16 @@ private fun IntervalExerciseTimerScreen(
                         Text(
                             text = ExerciseScheduleHelper.formatDurationMmSs(secLeft),
                             style = MaterialTheme.typography.displayLarge.copy(
-                                fontSize = 54.sp,
+                                fontSize = 62.sp,
                                 fontFeatureSettings = "tnum"
                             ),
                             fontWeight = FontWeight.ExtraBold
                         )
+                        Spacer(Modifier.height(4.dp))
                         if (currentIdx < steps.lastIndex) {
                             Text(
                                 text = "${strings.nextLabel}: ${steps[currentIdx + 1].name}",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -889,65 +1039,117 @@ private fun IntervalExerciseTimerScreen(
                     }
                 }
 
-                // Controls
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(bottom = 24.dp)
+                // Full Controls: Prev, Pause/Resume, Skip, Restart + prominent Mark Completed button
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    FilledIconButton(
-                        onClick = {
-                            if (currentIdx > 0) {
-                                currentIdx -= 1
-                                secLeft = steps[currentIdx].durationSec.coerceAtLeast(1)
-                            } else {
-                                secLeft = steps[0].durationSec.coerceAtLeast(1)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            FilledIconButton(
+                                onClick = {
+                                    if (currentIdx > 0) {
+                                        currentIdx -= 1
+                                        secLeft = steps[currentIdx].durationSec.coerceAtLeast(1)
+                                    } else {
+                                        secLeft = steps[0].durationSec.coerceAtLeast(1)
+                                    }
+                                },
+                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                modifier = Modifier.size(56.dp)
+                            ) {
+                                Icon(Icons.Outlined.SkipPrevious, contentDescription = "Артка")
                             }
-                        },
-                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                        modifier = Modifier.size(56.dp)
-                    ) {
-                        Icon(Icons.Outlined.SkipPrevious, contentDescription = null)
-                    }
+                            Spacer(Modifier.height(4.dp))
+                            Text("Артка", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
 
-                    FilledIconButton(
-                        onClick = { isRunning = !isRunning },
-                        modifier = Modifier.size(76.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(38.dp)
-                        )
-                    }
-
-                    FilledIconButton(
-                        onClick = {
-                            if (currentIdx < steps.lastIndex) {
-                                currentIdx += 1
-                                secLeft = steps[currentIdx].durationSec.coerceAtLeast(1)
-                            } else {
-                                isRunning = false
-                                isFinished = true
-                                onCompleted(steps.sumOf { it.durationSec.coerceAtLeast(1) }, steps.size)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            FilledIconButton(
+                                onClick = { isRunning = !isRunning },
+                                modifier = Modifier.size(82.dp).testTag("timer_play_pause_big")
+                            ) {
+                                Icon(
+                                    imageVector = if (isRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (isRunning) "Пауза" else "Баштоо",
+                                    modifier = Modifier.size(42.dp)
+                                )
                             }
-                        },
-                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                        modifier = Modifier.size(56.dp)
-                    ) {
-                        Icon(Icons.Outlined.SkipNext, contentDescription = null)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = if (isRunning) "Пауза" else "Баштоо",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            FilledIconButton(
+                                onClick = {
+                                    if (currentIdx < steps.lastIndex) {
+                                        currentIdx += 1
+                                        secLeft = steps[currentIdx].durationSec.coerceAtLeast(1)
+                                    } else {
+                                        cue(finalCue = true)
+                                        isRunning = false
+                                        isFinished = true
+                                        onCompleted(steps.sumOf { it.durationSec.coerceAtLeast(1) }, steps.size)
+                                    }
+                                },
+                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                modifier = Modifier.size(56.dp).testTag("timer_skip_step_btn")
+                            ) {
+                                Icon(Icons.Outlined.SkipNext, contentDescription = "Өткөрүү")
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text("Өткөрүү", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            FilledIconButton(
+                                onClick = {
+                                    isRunning = false
+                                    currentIdx = 0
+                                    secLeft = steps[0].durationSec.coerceAtLeast(1)
+                                },
+                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                modifier = Modifier.size(56.dp).testTag("timer_restart_btn")
+                            ) {
+                                Icon(Icons.Outlined.Replay, contentDescription = "Кайра баштоо")
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text("Кайталоо", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
 
-                    FilledIconButton(
+                    Button(
                         onClick = {
+                            cue(finalCue = true)
                             isRunning = false
-                            currentIdx = 0
-                            secLeft = steps[0].durationSec.coerceAtLeast(1)
+                            isFinished = true
+                            val elapsed = steps.take(currentIdx).sumOf { it.durationSec.coerceAtLeast(1) } +
+                                (steps[currentIdx].durationSec.coerceAtLeast(1) - secLeft).coerceAtLeast(0)
+                            onCompleted(elapsed.coerceAtLeast(1), currentIdx + 1)
                         },
-                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                        modifier = Modifier.size(56.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF16A34A),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("timer_mark_completed_btn")
                     ) {
-                        Icon(Icons.Outlined.Replay, contentDescription = null)
+                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Аткарылды деп белгилөө", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }
