@@ -64,7 +64,12 @@ import com.example.data.LocalSupportStrings
 import com.example.data.SupportMessageItem
 import com.example.data.SupportMessageRole
 import com.example.data.SupportThreadItem
+import android.net.Uri
+import androidx.compose.foundation.clickable
+import com.example.ui.components.ChatImagePreviewDialog
+import com.example.ui.components.ChatMediaInputButtons
 import com.example.ui.components.PillBadge
+import com.example.ui.components.VoiceMessageBubblePlayer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,6 +80,8 @@ fun SupportChatScreen(
     thread: SupportThreadItem?,
     messages: List<SupportMessageItem>,
     onSendMessage: (String) -> Unit,
+    onSendPhoto: (Uri) -> Unit = {},
+    onSendVoice: (audioBase64: String, durationSec: Int) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -83,6 +90,8 @@ fun SupportChatScreen(
     val isWaitingForAdmin = thread?.awaitingAdminReply == true
 
     var draft by remember { mutableStateOf("") }
+    var isVoiceRecording by remember { mutableStateOf(false) }
+    var previewImageB64 by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size) {
@@ -170,44 +179,63 @@ fun SupportChatScreen(
                         }
                     }
 
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        OutlinedTextField(
-                            value = draft,
-                            onValueChange = { if (!isWaitingForAdmin) draft = it.take(1000) },
-                            enabled = !isWaitingForAdmin,
-                            placeholder = {
-                                Text(
-                                    if (isWaitingForAdmin) sp.supportInputLockedPlaceholder
-                                    else sp.supportInputPlaceholder
-                                )
-                            },
-                            maxLines = 3,
-                            shape = RoundedCornerShape(18.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("support_message_input")
-                        )
-                        FilledIconButton(
-                            onClick = {
-                                val clean = draft.trim()
-                                if (!isWaitingForAdmin && clean.isNotEmpty()) {
-                                    onSendMessage(clean)
-                                    draft = ""
-                                }
-                            },
-                            enabled = !isWaitingForAdmin && draft.trim().isNotEmpty(),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("support_send_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.Send,
-                                contentDescription = sp.supportSendBtn
+                            ChatMediaInputButtons(
+                                enabled = !isWaitingForAdmin,
+                                onPhotoSelected = onSendPhoto,
+                                onVoiceRecorded = onSendVoice,
+                                onRecordingStateChange = { rec, _, _, _ -> isVoiceRecording = rec }
                             )
+                        }
+                        if (!isVoiceRecording) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = draft,
+                                    onValueChange = { if (!isWaitingForAdmin) draft = it.take(1000) },
+                                    enabled = !isWaitingForAdmin,
+                                    placeholder = {
+                                        Text(
+                                            if (isWaitingForAdmin) sp.supportInputLockedPlaceholder
+                                            else sp.supportInputPlaceholder
+                                        )
+                                    },
+                                    maxLines = 3,
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("support_message_input")
+                                )
+                                FilledIconButton(
+                                    onClick = {
+                                        val clean = draft.trim()
+                                        if (!isWaitingForAdmin && clean.isNotEmpty()) {
+                                            onSendMessage(clean)
+                                            draft = ""
+                                        }
+                                    },
+                                    enabled = !isWaitingForAdmin && draft.trim().isNotEmpty(),
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("support_send_button")
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Outlined.Send,
+                                        contentDescription = sp.supportSendBtn
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -270,12 +298,17 @@ fun SupportChatScreen(
                         SupportMessageBubble(
                             message = msg,
                             isMine = isMine,
-                            isPeerRead = if (isMine) msg.readByAdmin else msg.readByUser
+                            isPeerRead = if (isMine) msg.readByAdmin else msg.readByUser,
+                            onImageClick = { b64 -> previewImageB64 = b64 }
                         )
                     }
                 }
             }
         }
+    }
+
+    previewImageB64?.let { b64 ->
+        ChatImagePreviewDialog(imageBase64 = b64, onDismiss = { previewImageB64 = null })
     }
 }
 
@@ -283,7 +316,8 @@ fun SupportChatScreen(
 fun SupportMessageBubble(
     message: SupportMessageItem,
     isMine: Boolean,
-    isPeerRead: Boolean = if (isMine) message.readByAdmin else message.readByUser
+    isPeerRead: Boolean = if (isMine) message.readByAdmin else message.readByUser,
+    onImageClick: ((String) -> Unit)? = null
 ) {
     val sp = LocalSupportStrings.current
     val receiptBmp by rememberBase64Bitmap(message.receiptThumbBase64)
@@ -358,15 +392,28 @@ fun SupportMessageBubble(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(140.dp)
+                            .height(160.dp)
                             .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = onImageClick != null && message.receiptThumbBase64.isNotBlank()) {
+                                onImageClick?.invoke(message.receiptThumbBase64)
+                            }
                     )
                 }
-                Text(
-                    message.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = contentColor
-                )
+                if (message.audioBase64.isNotBlank()) {
+                    VoiceMessageBubblePlayer(
+                        messageId = message.id,
+                        audioBase64 = message.audioBase64,
+                        durationSec = message.audioDurationSec,
+                        contentColor = contentColor
+                    )
+                }
+                if (message.text.isNotBlank()) {
+                    Text(
+                        message.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = contentColor
+                    )
+                }
                 if (isMine) {
                     Row(
                         modifier = Modifier.align(Alignment.End),

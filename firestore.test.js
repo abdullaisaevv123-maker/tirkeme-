@@ -812,3 +812,176 @@ test('V3: Cloudinary image/video URLs, videoFormat, profile gender, userDirector
   // Other user cannot mark u1 messages as read
   await assertFails(u2.doc('supportThreads/u1/messages/m2').update({ readByUser: true }));
 });
+
+test('V4: Owner/co-admin roles, immutable owner, Drive connections, Drive media, sharedAudios + purchase, and chat media', async () => {
+  const owner = testEnv.authenticatedContext('owner_uid', {
+    email: 'abdullaisaevv123@gmail.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+  const coAdmin = testEnv.authenticatedContext('co_uid', {
+    email: 'CoAdmin@example.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+  const user = testEnv.authenticatedContext('user_uid', {
+    email: 'buyer_v4@example.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+
+  // Owner cannot be added/modified/deleted as co-admin doc
+  await assertFails(owner.doc('adminRoles/abdullaisaevv123@gmail.com').set({
+    email: 'abdullaisaevv123@gmail.com',
+    displayName: 'Abdulla',
+    updatedAt: pastDate(),
+  }));
+  // Non-owner cannot promote themselves
+  await assertFails(user.doc('adminRoles/buyer_v4@example.com').set({
+    email: 'buyer_v4@example.com',
+    updatedAt: pastDate(),
+  }));
+  // Owner promotes co-admin
+  await assertSucceeds(owner.doc('adminRoles/coadmin@example.com').set({
+    email: 'CoAdmin@example.com',
+    displayName: 'Co Admin',
+    addedBy: 'abdullaisaevv123@gmail.com',
+    updatedAt: pastDate(),
+  }));
+  // Co-admin CANNOT promote another admin or remove owner
+  await assertFails(coAdmin.doc('adminRoles/buyer_v4@example.com').set({
+    email: 'buyer_v4@example.com',
+    updatedAt: pastDate(),
+  }));
+  await assertFails(coAdmin.doc('adminRoles/abdullaisaevv123@gmail.com').delete());
+  await assertFails(coAdmin.doc('adminRoles/coadmin@example.com').delete());
+
+  // Co-admin CAN read own role & manage own Google Drive connection
+  await assertSucceeds(coAdmin.doc('adminRoles/coadmin@example.com').get());
+  await assertFails(user.doc('driveConnections/coadmin@example.com').get());
+  await assertSucceeds(coAdmin.doc('driveConnections/coadmin@example.com').set({
+    email: 'CoAdmin@example.com',
+    displayName: 'Co Admin',
+    folderId: '1AbCdEfGhIjKlMnOpQrStUvWxYz',
+    folderName: 'ChempionMen',
+    updatedAt: pastDate(),
+  }));
+  // Co-admin cannot overwrite owner Drive connection
+  await assertFails(coAdmin.doc('driveConnections/abdullaisaevv123@gmail.com').set({
+    email: 'abdullaisaevv123@gmail.com',
+    folderId: 'fake_folder',
+    updatedAt: pastDate(),
+  }));
+
+  // Co-admin can publish Google Drive PDF, Video, and Audio
+  await assertSucceeds(coAdmin.doc('sharedPdfs/drv_pdf_1').set({
+    title: 'Drive Китеп',
+    secureUrl: 'https://drive.google.com/uc?export=download&id=1AbC123',
+    publicId: 'drive_1AbC123',
+    driveFileId: '1AbC123',
+    driveOwnerEmail: 'coadmin@example.com',
+    pageCount: 1,
+    fileSizeBytes: 0,
+    language: 'KY',
+    isAdultContent: false,
+    uploadedByUid: 'co_uid',
+    createdAt: pastDate(),
+  }));
+  await assertSucceeds(coAdmin.doc('sharedVideos/drv_vid_1').set({
+    title: 'Drive 1-саат видео',
+    videoUrl: '',
+    videoPublicId: 'drive_vid1',
+    driveFileId: '1VidFileId',
+    driveOwnerEmail: 'coadmin@example.com',
+    videoFormat: 'LONG',
+    fileSizeBytes: 50000000,
+    language: 'KY',
+    isAdultContent: false,
+    uploadedByUid: 'co_uid',
+    createdAt: pastDate(),
+  }));
+  await assertSucceeds(coAdmin.doc('sharedAudios/aud_1').set({
+    title: 'Медитация аудио',
+    priceKgs: 120,
+    audioUrl: 'https://drive.google.com/uc?export=download&id=1AudId',
+    driveFileId: '1AudId',
+    driveOwnerEmail: 'coadmin@example.com',
+    durationSec: 600,
+    fileSizeBytes: 3000000,
+    language: 'KY',
+    isAdultContent: false,
+    uploadedByUid: 'co_uid',
+    createdAt: pastDate(),
+  }));
+  await assertSucceeds(user.doc('sharedAudios/aud_1').get());
+
+  // Atomic AUDIO purchase works via wallet debit (200 - 120 = 80)
+  await assertSucceeds(owner.doc('users/user_uid/wallet/account').set({
+    userId: 'user_uid',
+    balanceKgs: 200,
+    updatedAt: pastDate(),
+  }));
+  const audioBuy = user.batch();
+  audioBuy.update(user.doc('users/user_uid/wallet/account'), {
+    balanceKgs: 80,
+    lastPurchaseId: 'audio_aud_1',
+    updatedAt: pastDate(),
+  });
+  audioBuy.set(user.doc('users/user_uid/purchases/audio_aud_1'), {
+    userId: 'user_uid',
+    itemType: 'AUDIO',
+    itemId: 'aud_1',
+    title: 'Медитация аудио',
+    priceKgs: 120,
+    purchasedAt: pastDate(),
+  });
+  await assertSucceeds(audioBuy.commit());
+
+  // Support chat IMAGE & AUDIO messages with empty text succeed
+  await assertSucceeds(user.doc('supportThreads/user_uid').set({
+    userId: 'user_uid',
+    userName: 'Айбек',
+    userEmail: 'buyer_v4@example.com',
+    lastMessage: 'Фото',
+    awaitingAdminReply: false,
+    hasUnreadForAdmin: true,
+    hasUnreadForUser: false,
+    updatedAt: pastDate(),
+  }));
+  await assertSucceeds(user.doc('supportThreads/user_uid/messages/img_1').set({
+    senderUid: 'user_uid',
+    senderRole: 'USER',
+    text: '',
+    mediaType: 'IMAGE',
+    receiptThumbBase64: 'data_b64_thumb',
+    readByAdmin: false,
+    readByUser: true,
+    createdAt: pastDate(),
+  }));
+  await assertSucceeds(coAdmin.doc('supportThreads/user_uid/messages/aud_1').set({
+    senderUid: 'co_uid',
+    senderRole: 'ADMIN',
+    text: '',
+    mediaType: 'AUDIO',
+    audioBase64: 'AAAAIGZ0eXBNNEEg',
+    audioDurationSec: 5,
+    readByAdmin: true,
+    readByUser: false,
+    createdAt: pastDate(),
+  }));
+  // Empty text without mediaType still fails
+  await assertFails(user.doc('supportThreads/user_uid/messages/empty_bad').set({
+    senderUid: 'user_uid',
+    senderRole: 'USER',
+    text: '',
+    createdAt: pastDate(),
+  }));
+
+  // Owner can revoke co-admin, and revoked co-admin immediately loses access
+  await assertSucceeds(owner.doc('adminRoles/coadmin@example.com').delete());
+  await assertFails(coAdmin.doc('sharedAudios/aud_2').set({
+    title: 'Unauthorized',
+    audioUrl: 'https://drive.google.com/uc?export=download&id=1Aud2',
+    language: 'KY',
+    isAdultContent: false,
+    uploadedByUid: 'co_uid',
+    createdAt: pastDate(),
+  }));
+});

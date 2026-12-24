@@ -11,10 +11,19 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isAdmin() {
+    function isOwnerAdmin() {
       return isSignedIn() &&
         request.auth.token.email_verified == true &&
         request.auth.token.email == 'abdullaisaevv123@gmail.com';
+    }
+
+    function isAdmin() {
+      return isOwnerAdmin() || (
+        isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        ('email' in request.auth.token) &&
+        exists(/databases/$(database)/documents/adminRoles/$(request.auth.token.email.lower()))
+      );
     }
 
     function isOwner(userId) {
@@ -40,7 +49,12 @@ service cloud.firestore {
     function isCloudinaryRawUrl(url) {
       return url is string &&
         url.size() <= 500 &&
-        url.matches('^https://res\\.cloudinary\\.com/[a-zA-Z0-9_\\-]+/(raw|image|video)/upload/.+$');
+        (
+          url.matches('^https://res\\.cloudinary\\.com/[a-zA-Z0-9_\\-]+/(raw|image|video)/upload/.+$') ||
+          url.matches('^https://drive\\.google\\.com/.+$') ||
+          url.matches('^https://www\\.googleapis\\.com/drive/.+$') ||
+          url.matches('^https://lh3\\.googleusercontent\\.com/.+$')
+        );
     }
 
     function isValidUserProfilePrefs(data, userId) {
@@ -102,8 +116,11 @@ service cloud.firestore {
         (!('priceKgs' in data) || (data.priceKgs is int && data.priceKgs >= 0 && data.priceKgs <= 1000000)) &&
         (!('freePreviewPages' in data) || (data.freePreviewPages is int && data.freePreviewPages >= 0 && data.freePreviewPages <= 500)) &&
         (!('isPagedMode' in data) || data.isPagedMode is bool) &&
+        (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 128)) &&
+        (!('driveOwnerEmail' in data) || (data.driveOwnerEmail is string && data.driveOwnerEmail.size() <= 120)) &&
         (
           (('isPagedMode' in data) && data.isPagedMode == true && data.secureUrl is string && (data.secureUrl == '' || isCloudinaryRawUrl(data.secureUrl))) ||
+          (('driveFileId' in data) && data.driveFileId is string && data.driveFileId.size() > 0 && data.secureUrl is string && (data.secureUrl == '' || isCloudinaryRawUrl(data.secureUrl))) ||
           isCloudinaryRawUrl(data.secureUrl)
         ) &&
         data.publicId is string && data.publicId.size() <= 256 &&
@@ -124,8 +141,11 @@ service cloud.firestore {
         (!('previewText' in data) || (data.previewText is string && data.previewText.size() <= 600)) &&
         (!('priceKgs' in data) || (data.priceKgs is int && data.priceKgs >= 0 && data.priceKgs <= 1000000)) &&
         (!('chunkCount' in data) || (data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 200)) &&
+        (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 128)) &&
+        (!('driveOwnerEmail' in data) || (data.driveOwnerEmail is string && data.driveOwnerEmail.size() <= 120)) &&
         (
           (('chunkCount' in data) && data.chunkCount > 0 && data.videoUrl is string && (data.videoUrl == '' || isCloudinaryRawUrl(data.videoUrl))) ||
+          (('driveFileId' in data) && data.driveFileId is string && data.driveFileId.size() > 0 && data.videoUrl is string && (data.videoUrl == '' || isCloudinaryRawUrl(data.videoUrl))) ||
           isCloudinaryRawUrl(data.videoUrl)
         ) &&
         data.videoPublicId is string && data.videoPublicId.size() <= 256 &&
@@ -158,10 +178,33 @@ service cloud.firestore {
         isValidTimestamp(data.createdAt);
     }
 
+    function isValidSharedAudio(data, userId) {
+      return data.uploadedByUid is string && data.uploadedByUid == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+        (!('previewText' in data) || (data.previewText is string && data.previewText.size() <= 600)) &&
+        (!('priceKgs' in data) || (data.priceKgs is int && data.priceKgs >= 0 && data.priceKgs <= 1000000)) &&
+        (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 128)) &&
+        (!('driveOwnerEmail' in data) || (data.driveOwnerEmail is string && data.driveOwnerEmail.size() <= 120)) &&
+        (
+          (('driveFileId' in data) && data.driveFileId is string && data.driveFileId.size() > 0 && data.audioUrl is string && (data.audioUrl == '' || isCloudinaryRawUrl(data.audioUrl))) ||
+          isCloudinaryRawUrl(data.audioUrl)
+        ) &&
+        (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 18000)) &&
+        (!('fileSizeBytes' in data) || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 1073741824)) &&
+        data.language in ['KY', 'RU', 'UZ'] &&
+        data.isAdultContent is bool &&
+        (!('coverImageUrl' in data) || (data.coverImageUrl is string && (data.coverImageUrl == '' || isCloudinaryRawUrl(data.coverImageUrl)))) &&
+        (!('coverThumbBase64' in data) || (data.coverThumbBase64 is string && data.coverThumbBase64.size() <= 60000)) &&
+        (!('uploadedByName' in data) || (data.uploadedByName is string && data.uploadedByName.size() <= 80)) &&
+        isValidTimestamp(data.createdAt);
+    }
+
     function contentCollectionFor(itemType) {
       return itemType == 'PDF' ? 'sharedPdfs'
         : (itemType == 'VIDEO' ? 'sharedVideos'
-          : (itemType == 'RECIPE' ? 'recipes' : 'sharedCourses'));
+          : (itemType == 'RECIPE' ? 'recipes'
+            : (itemType == 'AUDIO' ? 'sharedAudios' : 'sharedCourses')));
     }
 
     function isValidPaymentSettings(data) {
@@ -315,7 +358,7 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'title', 'description', 'previewText', 'priceKgs',
           'secureUrl', 'publicId', 'pageCount', 'fileSizeBytes',
-          'freePreviewPages', 'isPagedMode',
+          'freePreviewPages', 'isPagedMode', 'driveFileId', 'driveOwnerEmail',
           'coverThumbBase64', 'coverImageUrl', 'language', 'isAdultContent',
           'uploadedByUid', 'uploadedByName', 'createdAt'
         ]) &&
@@ -352,6 +395,7 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'title', 'description', 'previewText', 'priceKgs',
           'videoUrl', 'videoPublicId', 'chunkCount', 'coverImageUrl',
+          'driveFileId', 'driveOwnerEmail',
           'coverThumbBase64', 'fileSizeBytes', 'durationSec', 'language',
           'isAdultContent', 'videoFormat', 'uploadedByUid', 'uploadedByName', 'createdAt'
         ]) &&
@@ -507,7 +551,7 @@ service cloud.firestore {
         incoming().keys().hasAll(['userId', 'itemType', 'itemId', 'title', 'priceKgs', 'purchasedAt']) &&
         incoming().keys().hasOnly(['userId', 'itemType', 'itemId', 'title', 'priceKgs', 'purchasedAt']) &&
         incoming().userId == userId &&
-        incoming().itemType in ['PDF', 'VIDEO', 'COURSE', 'RECIPE'] &&
+        incoming().itemType in ['PDF', 'VIDEO', 'COURSE', 'RECIPE', 'AUDIO'] &&
         incoming().itemId is string && isValidId(incoming().itemId) &&
         incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 120 &&
         incoming().priceKgs is int && incoming().priceKgs > 0 && incoming().priceKgs <= 1000000 &&
@@ -515,7 +559,8 @@ service cloud.firestore {
         purchaseId == (
           incoming().itemType == 'PDF' ? ('pdf_' + incoming().itemId) :
           (incoming().itemType == 'VIDEO' ? ('video_' + incoming().itemId) :
-            (incoming().itemType == 'RECIPE' ? ('recipe_' + incoming().itemId) : ('course_' + incoming().itemId)))
+            (incoming().itemType == 'RECIPE' ? ('recipe_' + incoming().itemId) :
+              (incoming().itemType == 'AUDIO' ? ('audio_' + incoming().itemId) : ('course_' + incoming().itemId))))
         ) &&
         get(/databases/$(database)/documents/$(contentCollectionFor(incoming().itemType))/$(incoming().itemId)).data.priceKgs == incoming().priceKgs &&
         getAfter(/databases/$(database)/documents/users/$(userId)/wallet/account).data.lastPurchaseId == purchaseId &&
@@ -638,10 +683,22 @@ service cloud.firestore {
         allow create: if isValidId(userId) &&
           isValidId(messageId) &&
           incoming().keys().hasAll(['senderUid', 'senderRole', 'text', 'createdAt']) &&
-          incoming().keys().hasOnly(['senderUid', 'senderRole', 'text', 'receiptThumbBase64', 'readByAdmin', 'readByUser', 'createdAt']) &&
+          incoming().keys().hasOnly([
+            'senderUid', 'senderRole', 'text', 'receiptThumbBase64',
+            'mediaType', 'mediaUrl', 'audioBase64', 'audioDurationSec',
+            'readByAdmin', 'readByUser', 'createdAt'
+          ]) &&
           incoming().senderUid is string && incoming().senderUid == request.auth.uid &&
-          incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 1000 &&
-          (!('receiptThumbBase64' in incoming()) || (incoming().receiptThumbBase64 is string && incoming().receiptThumbBase64.size() <= 60000)) &&
+          incoming().text is string && incoming().text.size() <= 1000 &&
+          (
+            incoming().text.size() >= 1 ||
+            (('mediaType' in incoming()) && incoming().mediaType in ['IMAGE', 'AUDIO'])
+          ) &&
+          (!('receiptThumbBase64' in incoming()) || (incoming().receiptThumbBase64 is string && incoming().receiptThumbBase64.size() <= 80000)) &&
+          (!('mediaType' in incoming()) || (incoming().mediaType is string && incoming().mediaType in ['', 'IMAGE', 'AUDIO'])) &&
+          (!('mediaUrl' in incoming()) || (incoming().mediaUrl is string && (incoming().mediaUrl == '' || isCloudinaryRawUrl(incoming().mediaUrl)))) &&
+          (!('audioBase64' in incoming()) || (incoming().audioBase64 is string && incoming().audioBase64.size() <= 180000)) &&
+          (!('audioDurationSec' in incoming()) || (incoming().audioDurationSec is int && incoming().audioDurationSec >= 0 && incoming().audioDurationSec <= 180)) &&
           (!('readByAdmin' in incoming()) || incoming().readByAdmin is bool) &&
           (!('readByUser' in incoming()) || incoming().readByUser is bool) &&
           isValidTimestamp(incoming().createdAt) &&
@@ -837,6 +894,76 @@ service cloud.firestore {
         isValidTimestamp(incoming().updatedAt);
 
       allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // ------------------------------------------------------------------
+    // Shared Audio lessons (Google Drive or Cloudinary, optional paywall)
+    // ------------------------------------------------------------------
+    match /sharedAudios/{audioId} {
+      allow get: if isSignedIn() && isValidId(audioId);
+      allow list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+        isValidId(audioId) &&
+        incoming().keys().hasAll([
+          'title', 'audioUrl', 'language', 'isAdultContent', 'uploadedByUid', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'title', 'description', 'previewText', 'priceKgs',
+          'audioUrl', 'driveFileId', 'driveOwnerEmail',
+          'durationSec', 'fileSizeBytes', 'coverImageUrl', 'coverThumbBase64',
+          'language', 'isAdultContent', 'uploadedByUid', 'uploadedByName', 'createdAt'
+        ]) &&
+        isValidSharedAudio(incoming(), request.auth.uid);
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(audioId);
+    }
+
+    // ------------------------------------------------------------------
+    // Owner-only Co-Admin Roles (Owner abdullaisaevv123@gmail.com cannot be removed/modified)
+    // ------------------------------------------------------------------
+    match /adminRoles/{emailKey} {
+      allow get: if isSignedIn() && (
+        (('email' in request.auth.token) && request.auth.token.email.lower() == emailKey) ||
+        isAdmin()
+      );
+      allow list: if isAdmin();
+
+      allow create, update: if isOwnerAdmin() &&
+        emailKey != 'abdullaisaevv123@gmail.com' &&
+        incoming().keys().hasAll(['email', 'updatedAt']) &&
+        incoming().keys().hasOnly(['email', 'displayName', 'addedBy', 'updatedAt']) &&
+        incoming().email is string &&
+        incoming().email.size() >= 3 &&
+        incoming().email.size() <= 120 &&
+        incoming().email.lower() == emailKey &&
+        (!('displayName' in incoming()) || (incoming().displayName is string && incoming().displayName.size() <= 80)) &&
+        (!('addedBy' in incoming()) || (incoming().addedBy is string && incoming().addedBy.size() <= 120)) &&
+        isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if isOwnerAdmin() && emailKey != 'abdullaisaevv123@gmail.com';
+    }
+
+    // ------------------------------------------------------------------
+    // Multi-Admin Google Drive Connections (any admin can link own Drive folder)
+    // ------------------------------------------------------------------
+    match /driveConnections/{emailKey} {
+      allow get, list: if isAdmin();
+
+      allow create, update: if isAdmin() &&
+        (isOwnerAdmin() || (('email' in request.auth.token) && request.auth.token.email.lower() == emailKey)) &&
+        incoming().keys().hasAll(['email', 'folderId', 'updatedAt']) &&
+        incoming().keys().hasOnly(['email', 'displayName', 'folderId', 'folderName', 'updatedAt']) &&
+        incoming().email is string && incoming().email.size() <= 120 &&
+        incoming().email.lower() == emailKey &&
+        incoming().folderId is string && incoming().folderId.size() <= 128 &&
+        (!('folderName' in incoming()) || (incoming().folderName is string && incoming().folderName.size() <= 120)) &&
+        (!('displayName' in incoming()) || (incoming().displayName is string && incoming().displayName.size() <= 80)) &&
+        isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if isAdmin() &&
+        (isOwnerAdmin() || (('email' in request.auth.token) && request.auth.token.email.lower() == emailKey));
     }
   }
 }

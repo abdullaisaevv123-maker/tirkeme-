@@ -21,9 +21,11 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayCircle
@@ -46,30 +48,37 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AppTab
 import com.example.data.LocalExtendedStrings
 import com.example.data.LocalV3Strings
+import com.example.data.LocalV4Strings
 
 /**
- * 5-tab floating rounded pill navigation bar:
+ * Floating rounded pill navigation bar:
  * 1. HOME (Башкы)
- * 2. LIBRARY (Китеп — keeps Book icon; contains Books / Training / Recipes / Long Video)
+ * 2. LIBRARY (Китеп — Books / Training / Recipes / Long Video / Audio)
  * 3. SHORTS (Шортс — vertical short videos)
- * 4. CHAT (Чат — News / Tech Support / Admin Panel with numeric unread badge)
+ * 4. CHAT (Чат — News / Tech Support / direct admin shortcuts)
  * 5. PROFILE (Профиль — Name, Wallet, Purchased items, 3-dot settings menu)
+ * 6. ADMIN (Админ — visible ONLY to owner & co-admins)
  */
 @Composable
 fun FloatingNavBar(
     activeTab: AppTab,
+    isAdmin: Boolean = false,
     chatBadgeCount: Int = 0,
     onSelectTab: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ex = LocalExtendedStrings.current
     val v3 = LocalV3Strings.current
+    val v4 = LocalV4Strings.current
+    val tabs = remember(isAdmin) {
+        if (isAdmin) AppTab.entries else AppTab.entries.filter { it != AppTab.ADMIN }
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = if (isAdmin) 10.dp else 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -84,11 +93,11 @@ fun FloatingNavBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AppTab.entries.forEach { tab ->
+                tabs.forEach { tab ->
                     val selected = activeTab == tab
                     val label = when (tab) {
                         AppTab.HOME -> ex.tabHome
@@ -96,6 +105,7 @@ fun FloatingNavBar(
                         AppTab.SHORTS -> v3.tabShorts
                         AppTab.CHAT -> v3.tabChat
                         AppTab.PROFILE -> ex.tabProfile
+                        AppTab.ADMIN -> v4.tabAdmin
                     }
                     val icon = when (tab) {
                         AppTab.HOME -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
@@ -103,6 +113,7 @@ fun FloatingNavBar(
                         AppTab.SHORTS -> if (selected) Icons.Filled.PlayCircle else Icons.Outlined.PlayCircle
                         AppTab.CHAT -> if (selected) Icons.AutoMirrored.Filled.Chat else Icons.AutoMirrored.Outlined.Chat
                         AppTab.PROFILE -> if (selected) Icons.Filled.Person else Icons.Outlined.Person
+                        AppTab.ADMIN -> if (selected) Icons.Filled.AdminPanelSettings else Icons.Outlined.AdminPanelSettings
                     }
                     val ringColor by animateColorAsState(
                         targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer
@@ -137,7 +148,7 @@ fun FloatingNavBar(
                             shape = CircleShape,
                             color = ringColor,
                             border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(if (isAdmin) 40.dp else 44.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (tab == AppTab.CHAT && chatBadgeCount > 0) {
@@ -152,7 +163,7 @@ fun FloatingNavBar(
                                             imageVector = icon,
                                             contentDescription = label,
                                             tint = iconTint,
-                                            modifier = Modifier.size(23.dp)
+                                            modifier = Modifier.size(22.dp)
                                         )
                                     }
                                 } else {
@@ -160,7 +171,7 @@ fun FloatingNavBar(
                                         imageVector = icon,
                                         contentDescription = label,
                                         tint = iconTint,
-                                        modifier = Modifier.size(23.dp)
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
                             }

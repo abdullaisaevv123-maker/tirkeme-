@@ -172,16 +172,15 @@ class CloudV2Repository(context: Context) {
 
     fun observePdfPages(pdfId: String): Flow<List<PdfPageItem>> = flow {
         val id = safeId(pdfId)
-        if (id.isBlank()) {
-            emit(emptyList()); return@flow
-        }
+        emit(emptyList())
+        if (id.isBlank()) return@flow
         emitAll(
             db.collection("sharedPdfs").document(id).collection("pages")
                 .orderBy("index", Query.Direction.ASCENDING)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(FsPdfPage::class.java).map {
-                        PdfPageItem(index = it.index.toInt(), imageUrl = it.imageUrl)
+                        PdfPageItem(index = it.index.toInt(), imageUrl = it.imageUrl, pdfId = id)
                     }
                 }
                 .catch { e ->

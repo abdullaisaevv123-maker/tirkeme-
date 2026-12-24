@@ -34,7 +34,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.data.ADMIN_EMAIL
 import com.example.data.AppTab
 import com.example.data.BookLibraryThemes
 import com.example.data.LocalV2Strings
@@ -74,7 +73,8 @@ fun MashyguuApp(
     val v2 = LocalV2Strings.current
     val context = LocalContext.current
 
-    val isAdmin = remember(userEmail) { userEmail.equals(ADMIN_EMAIL, ignoreCase = true) }
+    val isAdmin = uiState.isEffectiveAdmin
+    val isOwner = uiState.isOwnerAdmin
 
     // Multi-step tab back stack + double-back exit timer
     val tabBackStack = remember { mutableStateListOf<AppTab>() }
@@ -165,6 +165,9 @@ fun MashyguuApp(
     }
     val visibleArticles = remember(uiState.articles, lang, isAdmin) {
         uiState.articles.filter { isAdmin || it.language == "ALL" || it.language == lang.name }
+    }
+    val visibleAudios = remember(uiState.sharedAudios, lang, isAdult) {
+        uiState.sharedAudios.filter { it.language == lang && (isAdult || !it.isAdultContent) }
     }
 
     val localizedChapters = remember(lang, uiState.chapters) {
@@ -315,6 +318,8 @@ fun MashyguuApp(
                     thread = uiState.userSupportThread,
                     messages = uiState.activeSupportMessages,
                     onSendMessage = { viewModel.sendUserSupportMessage(it) },
+                    onSendPhoto = { viewModel.sendUserSupportPhoto(it) },
+                    onSendVoice = { b64, dur -> viewModel.sendUserSupportVoice(b64, dur) },
                     onBack = { viewModel.closeSupportChat() }
                 )
             }
@@ -338,6 +343,19 @@ fun MashyguuApp(
             uiState.isAdminStudioOpen && isAdmin -> {
                 AdminStudioScreen(
                     initialSection = uiState.adminStudioInitialSection,
+                    returnToCallerOnBack = uiState.adminOpenedFromChatHub,
+                    bottomNavPadding = 0.dp,
+                    currentAdminEmail = userEmail,
+                    isOwner = isOwner,
+                    adminRoles = uiState.adminRoles,
+                    driveConnections = uiState.driveConnections,
+                    driveAccessToken = uiState.driveAccessToken,
+                    onDriveAccessToken = { viewModel.setDriveAccessToken(it) },
+                    onEnsureDriveFolder = { tok, name -> viewModel.ensureDriveFolder(tok, name) },
+                    onListDriveFiles = { tok, folderId -> viewModel.listDriveFolderFiles(tok, folderId) },
+                    onSaveDriveConnection = { folderId, folderName -> viewModel.saveDriveConnection(folderId, folderName) },
+                    onGrantAdmin = { email, name -> viewModel.grantCoAdmin(email, name) },
+                    onRevokeAdmin = { email -> viewModel.revokeCoAdmin(email) },
                     defaultLanguage = lang,
                     isCloudinaryConfigured = uiState.isCloudinaryConfigured,
                     cloudinarySettings = uiState.cloudinarySettings,
@@ -347,6 +365,7 @@ fun MashyguuApp(
                     isUploading = uiState.isUploadingMedia,
                     allPdfs = uiState.sharedPdfs,
                     allVideos = uiState.sharedVideos,
+                    allAudios = uiState.sharedAudios,
                     allCourses = uiState.sharedCourses,
                     allRecipes = uiState.recipes,
                     allArticles = uiState.articles,
@@ -364,8 +383,17 @@ fun MashyguuApp(
                     onPublishPdf = { pdfUri, imageUri, title, desc, preview, price, freePages, targetLang, adult ->
                         viewModel.publishAdminPdf(pdfUri, imageUri, title, desc, preview, price, freePages, targetLang, adult)
                     },
+                    onPublishDrivePdf = { fileId, imageUri, title, desc, preview, price, freePages, targetLang, adult ->
+                        viewModel.publishDrivePdf(fileId, imageUri, title, desc, preview, price, freePages, targetLang, adult)
+                    },
                     onPublishVideo = { videoUri, imageUri, title, desc, preview, price, targetLang, adult, videoFormat ->
                         viewModel.publishAdminVideo(videoUri, imageUri, title, desc, preview, price, targetLang, adult, videoFormat)
+                    },
+                    onPublishDriveVideo = { fileId, imageUri, title, desc, preview, price, targetLang, adult, videoFormat ->
+                        viewModel.publishDriveVideo(fileId, imageUri, title, desc, preview, price, targetLang, adult, videoFormat)
+                    },
+                    onPublishAudio = { audioUri, fileId, imageUri, title, desc, preview, price, targetLang, adult ->
+                        viewModel.publishAdminAudio(audioUri, fileId, imageUri, title, desc, preview, price, targetLang, adult)
                     },
                     onPublishCourse = { imageUri, title, summary, preview, price, instr, cat, dur, targetLang, adult ->
                         viewModel.publishAdminCourse(imageUri, title, summary, preview, price, instr, cat, dur, targetLang, adult)
@@ -381,6 +409,7 @@ fun MashyguuApp(
                     },
                     onDeletePdf = { viewModel.deleteSharedPdf(it) },
                     onDeleteVideo = { viewModel.deleteSharedVideo(it) },
+                    onDeleteAudio = { viewModel.deleteSharedAudio(it) },
                     onDeleteCourse = { viewModel.deleteSharedCourse(it) },
                     onDeleteRecipe = { viewModel.deleteRecipe(it) },
                     onDeleteArticle = { viewModel.deleteArticle(it) },
@@ -391,6 +420,8 @@ fun MashyguuApp(
                     onRejectTopUp = { viewModel.rejectTopUpRequest(it) },
                     onSelectSupportThread = { viewModel.selectAdminSupportThread(it) },
                     onSendAdminReply = { thread, text -> viewModel.sendAdminSupportReply(thread, text) },
+                    onSendAdminPhoto = { thread, uri -> viewModel.sendAdminSupportPhoto(thread, uri) },
+                    onSendAdminVoice = { thread, b64, dur -> viewModel.sendAdminSupportVoice(thread, b64, dur) },
                     onBack = { viewModel.closeAdminStudio() }
                 )
             }
@@ -462,6 +493,10 @@ fun MashyguuApp(
                                 },
                                 onPostVideoComment = { vidId, text -> viewModel.addVideoComment(vidId, text) },
                                 onDeleteVideoComment = { vidId, cm -> viewModel.deleteVideoComment(vidId, cm) },
+                                audios = visibleAudios,
+                                ensureAudioCached = { a, p -> viewModel.ensureAudioCached(a, p) },
+                                onLockedAudioClick = { viewModel.openPaywallForAudio(it) },
+                                onDeleteAudio = { viewModel.deleteSharedAudio(it) },
                                 contentPadding = contentPad
                             )
 
@@ -496,7 +531,13 @@ fun MashyguuApp(
                                 adminUsersCount = uiState.userDirectory.size,
                                 onOpenNews = { viewModel.openNewsScreen() },
                                 onOpenSupport = { viewModel.openSupportChat() },
-                                onOpenAdminSection = { sec -> viewModel.openAdminStudio(UploadContentType.PDF, initialSection = sec) },
+                                onOpenAdminSection = { sec ->
+                                    viewModel.openAdminStudio(
+                                        UploadContentType.PDF,
+                                        initialSection = sec,
+                                        fromChatHub = true
+                                    )
+                                },
                                 contentPadding = contentPad
                             )
 
@@ -519,11 +560,111 @@ fun MashyguuApp(
                                 onSignOut = onSignOut,
                                 contentPadding = contentPad
                             )
+
+                            AppTab.ADMIN -> if (isAdmin) {
+                                AdminStudioScreen(
+                                    initialSection = -1,
+                                    returnToCallerOnBack = false,
+                                    bottomNavPadding = 86.dp,
+                                    currentAdminEmail = userEmail,
+                                    isOwner = isOwner,
+                                    adminRoles = uiState.adminRoles,
+                                    driveConnections = uiState.driveConnections,
+                                    driveAccessToken = uiState.driveAccessToken,
+                                    onDriveAccessToken = { viewModel.setDriveAccessToken(it) },
+                                    onEnsureDriveFolder = { tok, name -> viewModel.ensureDriveFolder(tok, name) },
+                                    onListDriveFiles = { tok, folderId -> viewModel.listDriveFolderFiles(tok, folderId) },
+                                    onSaveDriveConnection = { folderId, folderName -> viewModel.saveDriveConnection(folderId, folderName) },
+                                    onGrantAdmin = { email, name -> viewModel.grantCoAdmin(email, name) },
+                                    onRevokeAdmin = { email -> viewModel.revokeCoAdmin(email) },
+                                    defaultLanguage = lang,
+                                    isCloudinaryConfigured = uiState.isCloudinaryConfigured,
+                                    cloudinarySettings = uiState.cloudinarySettings,
+                                    isTestingCloudinary = uiState.isTestingCloudinary,
+                                    uploadProgress = uiState.mediaUploadProgress,
+                                    uploadStatusText = uiState.mediaUploadStatusText,
+                                    isUploading = uiState.isUploadingMedia,
+                                    allPdfs = uiState.sharedPdfs,
+                                    allVideos = uiState.sharedVideos,
+                                    allAudios = uiState.sharedAudios,
+                                    allCourses = uiState.sharedCourses,
+                                    allRecipes = uiState.recipes,
+                                    allArticles = uiState.articles,
+                                    paymentBanks = uiState.paymentBanks,
+                                    topUpRequests = uiState.topUpRequests,
+                                    supportThreads = uiState.supportThreads,
+                                    activeSupportThread = activeAdminSupportThread,
+                                    activeSupportMessages = uiState.activeSupportMessages,
+                                    newsList = uiState.newsItems,
+                                    userDirectory = uiState.userDirectory,
+                                    isPublishingNews = uiState.isPublishingNews,
+                                    onInspectMedia = { viewModel.inspectMediaUri(it) },
+                                    onSaveCloudinarySettings = { viewModel.saveCloudinarySettings(it) },
+                                    onTestCloudinary = { viewModel.testCloudinaryConnection(it) },
+                                    onPublishPdf = { pdfUri, imageUri, title, desc, preview, price, freePages, targetLang, adult ->
+                                        viewModel.publishAdminPdf(pdfUri, imageUri, title, desc, preview, price, freePages, targetLang, adult)
+                                    },
+                                    onPublishDrivePdf = { fileId, imageUri, title, desc, preview, price, freePages, targetLang, adult ->
+                                        viewModel.publishDrivePdf(fileId, imageUri, title, desc, preview, price, freePages, targetLang, adult)
+                                    },
+                                    onPublishVideo = { videoUri, imageUri, title, desc, preview, price, targetLang, adult, videoFormat ->
+                                        viewModel.publishAdminVideo(videoUri, imageUri, title, desc, preview, price, targetLang, adult, videoFormat)
+                                    },
+                                    onPublishDriveVideo = { fileId, imageUri, title, desc, preview, price, targetLang, adult, videoFormat ->
+                                        viewModel.publishDriveVideo(fileId, imageUri, title, desc, preview, price, targetLang, adult, videoFormat)
+                                    },
+                                    onPublishAudio = { audioUri, fileId, imageUri, title, desc, preview, price, targetLang, adult ->
+                                        viewModel.publishAdminAudio(audioUri, fileId, imageUri, title, desc, preview, price, targetLang, adult)
+                                    },
+                                    onPublishCourse = { imageUri, title, summary, preview, price, instr, cat, dur, targetLang, adult ->
+                                        viewModel.publishAdminCourse(imageUri, title, summary, preview, price, instr, cat, dur, targetLang, adult)
+                                    },
+                                    onPublishRecipe = { title, summary, ing, instr, prep, price, targetLang, adult, imageUri ->
+                                        viewModel.publishAdminRecipe(title, summary, ing, instr, prep, price, targetLang, adult, imageUri)
+                                    },
+                                    onPublishArticle = { title, sub, body, targetLang, pinned, imageUri, lType, lId, lTitle ->
+                                        viewModel.publishAdminArticle(title, sub, body, targetLang, pinned, imageUri, lType, lId, lTitle)
+                                    },
+                                    onPublishNews = { title, summary, body, category, targetLang, pinned, imageUri ->
+                                        viewModel.publishAdminNews(title, summary, body, category, targetLang, pinned, imageUri)
+                                    },
+                                    onDeletePdf = { viewModel.deleteSharedPdf(it) },
+                                    onDeleteVideo = { viewModel.deleteSharedVideo(it) },
+                                    onDeleteAudio = { viewModel.deleteSharedAudio(it) },
+                                    onDeleteCourse = { viewModel.deleteSharedCourse(it) },
+                                    onDeleteRecipe = { viewModel.deleteRecipe(it) },
+                                    onDeleteArticle = { viewModel.deleteArticle(it) },
+                                    onDeleteNews = { viewModel.deleteAdminNews(it) },
+                                    onSaveBank = { name, acc, rec, qr -> viewModel.savePaymentBank(name, acc, rec, qr) },
+                                    onDeleteBank = { viewModel.deletePaymentBank(it) },
+                                    onApproveTopUp = { req, exactAmt -> viewModel.approveTopUpRequest(req, exactAmt) },
+                                    onRejectTopUp = { viewModel.rejectTopUpRequest(it) },
+                                    onSelectSupportThread = { viewModel.selectAdminSupportThread(it) },
+                                    onSendAdminReply = { thread, text -> viewModel.sendAdminSupportReply(thread, text) },
+                                    onSendAdminPhoto = { thread, uri -> viewModel.sendAdminSupportPhoto(thread, uri) },
+                                    onSendAdminVoice = { thread, b64, dur -> viewModel.sendAdminSupportVoice(thread, b64, dur) },
+                                    onBack = { navigateToTab(AppTab.HOME) }
+                                )
+                            } else {
+                                HomeScreen(
+                                    uiState = uiState,
+                                    userDisplayName = userDisplayName,
+                                    balanceKgs = uiState.wallet.balanceKgs,
+                                    articles = visibleArticles,
+                                    latestNews = latestNews,
+                                    hasUnreadNews = hasUnreadNews,
+                                    onOpenWallet = { viewModel.openWalletSheet() },
+                                    onOpenNews = { viewModel.openNewsScreen() },
+                                    onOpenArticleTarget = { t, id -> viewModel.openArticleTarget(t, id) },
+                                    contentPadding = contentPad
+                                )
+                            }
                         }
                     }
 
                     FloatingNavBar(
                         activeTab = uiState.activeTab,
+                        isAdmin = isAdmin,
                         chatBadgeCount = chatBadgeTotal,
                         onSelectTab = navigateToTab,
                         modifier = Modifier.align(Alignment.BottomCenter)

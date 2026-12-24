@@ -108,6 +108,8 @@ data class FsSharedPdf(
     var isPagedMode: Boolean = false,
     val coverThumbBase64: String = "",
     val coverImageUrl: String = "",
+    val driveFileId: String = "",
+    val driveOwnerEmail: String = "",
     val language: String = "KY",
     @get:PropertyName("isAdultContent")
     @set:PropertyName("isAdultContent")
@@ -137,6 +139,8 @@ data class FsSharedVideo(
     @set:PropertyName("isAdultContent")
     var isAdultContent: Boolean = false,
     val videoFormat: String = "SHORTS",
+    val driveFileId: String = "",
+    val driveOwnerEmail: String = "",
     val uploadedByUid: String = "",
     val uploadedByName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
@@ -254,6 +258,10 @@ data class FsSupportMessage(
     val senderRole: String = "USER",
     val text: String = "",
     val receiptThumbBase64: String = "",
+    val mediaType: String = "",
+    val mediaUrl: String = "",
+    val audioBase64: String = "",
+    val audioDurationSec: Long = 0L,
     val readByAdmin: Boolean = false,
     val readByUser: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
@@ -956,6 +964,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                 UploadContentType.VIDEO -> "sharedVideos"
                 UploadContentType.COURSE -> "sharedCourses"
                 UploadContentType.RECIPE -> "recipes"
+                UploadContentType.AUDIO -> "sharedAudios"
                 UploadContentType.ARTICLE -> throw IllegalArgumentException("Articles are free")
             }
             val itemRef = db.collection(collectionName).document(target.itemId)
@@ -1219,6 +1228,10 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
         senderRole = enumValues<SupportMessageRole>().firstOrNull { it.name == dto.senderRole } ?: SupportMessageRole.USER,
         text = dto.text,
         receiptThumbBase64 = dto.receiptThumbBase64,
+        mediaType = dto.mediaType,
+        mediaUrl = dto.mediaUrl,
+        audioBase64 = dto.audioBase64,
+        audioDurationSec = dto.audioDurationSec.toInt().coerceAtLeast(0),
         readByAdmin = dto.readByAdmin,
         readByUser = dto.readByUser,
         createdAtMillis = dto.createdAt?.toDate()?.time ?: 0L
@@ -1345,20 +1358,31 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
     suspend fun sendUserSupportMessage(
         userName: String,
         userEmail: String,
-        text: String
+        text: String,
+        mediaType: String = "",
+        imageBase64: String = "",
+        mediaUrl: String = "",
+        audioBase64: String = "",
+        audioDurationSec: Int = 0
     ): Result<Unit> {
         var docPath = "supportThreads"
         return try {
             val uid = requireUserId()
             val cleanText = text.trim().take(1000)
-            require(cleanText.isNotEmpty())
+            require(cleanText.isNotEmpty() || mediaType in setOf("IMAGE", "AUDIO"))
+            val previewLabel = when {
+                cleanText.isNotEmpty() -> cleanText
+                mediaType == "IMAGE" -> "📷 Сүрөт"
+                mediaType == "AUDIO" -> "🎤 Үн билдирүү (${audioDurationSec}с)"
+                else -> ""
+            }.take(600)
             val threadRef = db.collection("supportThreads").document(uid)
             docPath = threadRef.path
             val snap = threadRef.get().await()
             if (!snap.exists()) {
                 val payload = mutableMapOf<String, Any>(
                     "userId" to uid,
-                    "lastMessage" to cleanText.take(600),
+                    "lastMessage" to previewLabel,
                     "awaitingAdminReply" to false,
                     "hasUnreadForAdmin" to true,
                     "hasUnreadForUser" to false,
@@ -1373,7 +1397,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                 val awaiting = snap.getBoolean("awaitingAdminReply") ?: false
                 check(!awaiting) { "AWAITING_ADMIN_REPLY" }
                 val payload = mutableMapOf<String, Any>(
-                    "lastMessage" to cleanText.take(600),
+                    "lastMessage" to previewLabel,
                     "hasUnreadForAdmin" to true,
                     "hasUnreadForUser" to false,
                     "unreadCountForAdmin" to FieldValue.increment(1L),
@@ -1386,16 +1410,20 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
             }
             val msgRef = threadRef.collection("messages").document()
             docPath = msgRef.path
-            msgRef.set(
-                mapOf(
-                    "senderUid" to uid,
-                    "senderRole" to SupportMessageRole.USER.name,
-                    "text" to cleanText,
-                    "readByAdmin" to false,
-                    "readByUser" to true,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val msgPayload = mutableMapOf<String, Any>(
+                "senderUid" to uid,
+                "senderRole" to SupportMessageRole.USER.name,
+                "text" to cleanText,
+                "readByAdmin" to false,
+                "readByUser" to true,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (mediaType in setOf("IMAGE", "AUDIO")) msgPayload["mediaType"] = mediaType
+            if (imageBase64.isNotBlank() && imageBase64.length <= 80_000) msgPayload["receiptThumbBase64"] = imageBase64
+            if (mediaUrl.isNotBlank()) msgPayload["mediaUrl"] = mediaUrl.take(500)
+            if (audioBase64.isNotBlank() && audioBase64.length <= 180_000) msgPayload["audioBase64"] = audioBase64
+            if (audioDurationSec > 0) msgPayload["audioDurationSec"] = audioDurationSec.coerceIn(0, 180).toLong()
+            msgRef.set(msgPayload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1409,19 +1437,30 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
         targetUserId: String,
         targetUserName: String,
         targetUserEmail: String,
-        text: String
+        text: String,
+        mediaType: String = "",
+        imageBase64: String = "",
+        mediaUrl: String = "",
+        audioBase64: String = "",
+        audioDurationSec: Int = 0
     ): Result<Unit> {
         var docPath = "supportThreads/$targetUserId"
         return try {
             val adminUid = requireUserId()
             val cleanText = text.trim().take(1000)
-            require(cleanText.isNotEmpty())
+            require(cleanText.isNotEmpty() || mediaType in setOf("IMAGE", "AUDIO"))
+            val previewLabel = when {
+                cleanText.isNotEmpty() -> cleanText
+                mediaType == "IMAGE" -> "📷 Сүрөт"
+                mediaType == "AUDIO" -> "🎤 Үн билдирүү (${audioDurationSec}с)"
+                else -> ""
+            }.take(600)
             val threadRef = db.collection("supportThreads").document(targetUserId)
             val snap = threadRef.get().await()
             if (!snap.exists()) {
                 val payload = mutableMapOf<String, Any>(
                     "userId" to targetUserId,
-                    "lastMessage" to cleanText.take(600),
+                    "lastMessage" to previewLabel,
                     "awaitingAdminReply" to false,
                     "hasUnreadForAdmin" to false,
                     "hasUnreadForUser" to true,
@@ -1435,7 +1474,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
             } else {
                 threadRef.update(
                     mapOf(
-                        "lastMessage" to cleanText.take(600),
+                        "lastMessage" to previewLabel,
                         "awaitingAdminReply" to false,
                         "hasUnreadForAdmin" to false,
                         "hasUnreadForUser" to true,
@@ -1447,16 +1486,20 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
             }
             val msgRef = threadRef.collection("messages").document()
             docPath = msgRef.path
-            msgRef.set(
-                mapOf(
-                    "senderUid" to adminUid,
-                    "senderRole" to SupportMessageRole.ADMIN.name,
-                    "text" to cleanText,
-                    "readByAdmin" to true,
-                    "readByUser" to false,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val msgPayload = mutableMapOf<String, Any>(
+                "senderUid" to adminUid,
+                "senderRole" to SupportMessageRole.ADMIN.name,
+                "text" to cleanText,
+                "readByAdmin" to true,
+                "readByUser" to false,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (mediaType in setOf("IMAGE", "AUDIO")) msgPayload["mediaType"] = mediaType
+            if (imageBase64.isNotBlank() && imageBase64.length <= 80_000) msgPayload["receiptThumbBase64"] = imageBase64
+            if (mediaUrl.isNotBlank()) msgPayload["mediaUrl"] = mediaUrl.take(500)
+            if (audioBase64.isNotBlank() && audioBase64.length <= 180_000) msgPayload["audioBase64"] = audioBase64
+            if (audioDurationSec > 0) msgPayload["audioDurationSec"] = audioDurationSec.coerceIn(0, 180).toLong()
+            msgRef.set(msgPayload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

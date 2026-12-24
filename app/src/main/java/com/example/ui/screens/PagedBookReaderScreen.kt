@@ -82,6 +82,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 private val sharedPageHttpClient: OkHttpClient by lazy {
@@ -121,11 +122,25 @@ fun PagedBookReaderScreen(
     val s = LocalAppStrings.current
     val v2 = LocalV2Strings.current
     val v3 = LocalV3Strings.current
-    val sortedPages = remember(pages) { pages.sortedBy { it.index } }
+    val context = LocalContext.current
+    // One-time cleanup of legacy poisoned cache files named by bookId instead of URL hash
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                context.cacheDir.listFiles { f ->
+                    f.name.startsWith("book_pg_") && !f.name.startsWith("book_pg_v2_")
+                }?.forEach { it.delete() }
+            }
+        }
+    }
+    // Strict pdfId filter ensures pages from a previously opened book NEVER render in this book
+    val sortedPages = remember(book.id, pages) {
+        pages.filter { it.pdfId.isBlank() || it.pdfId == book.id }.sortedBy { it.index }
+    }
     val totalPages = maxOf(book.pageCount, sortedPages.size).coerceAtLeast(1)
     val freeLimit = book.freePreviewPages.coerceAtLeast(0)
     val pagerState = rememberPagerState(pageCount = { totalPages })
-    var isCurrentPageZoomed by remember { mutableStateOf(false) }
+    var isCurrentPageZoomed by remember(book.id) { mutableStateOf(false) }
 
     LaunchedEffect(pagerState.currentPage) {
         isCurrentPageZoomed = false
@@ -397,9 +412,12 @@ private fun PagedRemoteImage(
         }
         value = withContext(Dispatchers.IO) {
             runCatching {
-                val safeName = cacheKey.filter { it.isLetterOrDigit() || it == '_' || it == '-' }
-                val cacheFile = File(context.cacheDir, "book_pg_$safeName.img")
-                val tmpFile = File(context.cacheDir, "book_pg_$safeName.tmp")
+                val urlHash = MessageDigest.getInstance("SHA-256")
+                    .digest(url.toByteArray(Charsets.UTF_8))
+                    .joinToString("") { "%02x".format(it) }
+                    .take(28)
+                val cacheFile = File(context.cacheDir, "book_pg_v2_$urlHash.img")
+                val tmpFile = File(context.cacheDir, "book_pg_v2_$urlHash.tmp")
 
                 fun decodeValid(file: File): Bitmap? {
                     if (!file.exists() || file.length() == 0L) return null

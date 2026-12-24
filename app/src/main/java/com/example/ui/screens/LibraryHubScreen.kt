@@ -8,7 +8,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,6 +33,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PlayCircleOutline
@@ -81,9 +80,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.LibrarySubTab
 import com.example.data.LocalAppStrings
 import com.example.data.LocalV3Strings
+import com.example.data.LocalV4Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.PurchaseItem
 import com.example.data.RecipeItem
+import com.example.data.SharedAudioItem
 import com.example.data.SharedCourseItem
 import com.example.data.SharedPdfItem
 import com.example.data.SharedVideoItem
@@ -143,9 +144,14 @@ fun LibraryHubScreen(
     onToggleVideoLike: (String) -> Unit,
     onPostVideoComment: (String, String) -> Unit,
     onDeleteVideoComment: (String, VideoCommentItem) -> Unit = { _, _ -> },
+    audios: List<SharedAudioItem> = emptyList(),
+    ensureAudioCached: suspend (SharedAudioItem, (Float) -> Unit) -> Result<File> = { _, _ -> Result.failure(IllegalStateException()) },
+    onLockedAudioClick: (SharedAudioItem) -> Unit = {},
+    onDeleteAudio: (SharedAudioItem) -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val v3 = LocalV3Strings.current
+    val v4 = LocalV4Strings.current
     var playingVideo by remember(initialSelectedLongVideo) { mutableStateOf(initialSelectedLongVideo) }
 
     if (playingVideo != null) {
@@ -184,40 +190,60 @@ fun LibraryHubScreen(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
         )
 
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            LibrarySubTabChip(
-                label = v3.libSubBooks,
-                icon = Icons.Outlined.MenuBook,
-                selected = selectedSubTab == LibrarySubTab.BOOKS,
-                onClick = { onSelectSubTab(LibrarySubTab.BOOKS) },
-                testTag = "lib_subtab_books"
-            )
-            LibrarySubTabChip(
-                label = v3.libSubTraining,
-                icon = Icons.Outlined.FitnessCenter,
-                selected = selectedSubTab == LibrarySubTab.TRAINING,
-                onClick = { onSelectSubTab(LibrarySubTab.TRAINING) },
-                testTag = "lib_subtab_training"
-            )
-            LibrarySubTabChip(
-                label = v3.libSubRecipes,
-                icon = Icons.Outlined.RestaurantMenu,
-                selected = selectedSubTab == LibrarySubTab.RECIPES,
-                onClick = { onSelectSubTab(LibrarySubTab.RECIPES) },
-                testTag = "lib_subtab_recipes"
-            )
-            LibrarySubTabChip(
-                label = v3.libSubVideos,
-                icon = Icons.Outlined.VideoLibrary,
-                selected = selectedSubTab == LibrarySubTab.VIDEOS,
-                onClick = { onSelectSubTab(LibrarySubTab.VIDEOS) },
-                testTag = "lib_subtab_videos"
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                LibraryCategoryTile(
+                    label = v3.libSubBooks,
+                    count = visibleSharedPdfs.size,
+                    icon = Icons.Outlined.MenuBook,
+                    selected = selectedSubTab == LibrarySubTab.BOOKS,
+                    onClick = { onSelectSubTab(LibrarySubTab.BOOKS) },
+                    testTag = "lib_subtab_books",
+                    modifier = Modifier.weight(1f)
+                )
+                LibraryCategoryTile(
+                    label = v3.libSubTraining,
+                    count = visibleCourses.size,
+                    icon = Icons.Outlined.FitnessCenter,
+                    selected = selectedSubTab == LibrarySubTab.TRAINING,
+                    onClick = { onSelectSubTab(LibrarySubTab.TRAINING) },
+                    testTag = "lib_subtab_training",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                LibraryCategoryTile(
+                    label = v3.libSubRecipes,
+                    count = recipes.size,
+                    icon = Icons.Outlined.RestaurantMenu,
+                    selected = selectedSubTab == LibrarySubTab.RECIPES,
+                    onClick = { onSelectSubTab(LibrarySubTab.RECIPES) },
+                    testTag = "lib_subtab_recipes",
+                    modifier = Modifier.weight(1f)
+                )
+                LibraryCategoryTile(
+                    label = v3.libSubVideos,
+                    count = longVideos.size,
+                    icon = Icons.Outlined.VideoLibrary,
+                    selected = selectedSubTab == LibrarySubTab.VIDEOS,
+                    onClick = { onSelectSubTab(LibrarySubTab.VIDEOS) },
+                    testTag = "lib_subtab_videos",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            LibraryCategoryTile(
+                label = v4.libSubAudio,
+                count = audios.size,
+                icon = Icons.Outlined.Headphones,
+                selected = selectedSubTab == LibrarySubTab.AUDIO,
+                onClick = { onSelectSubTab(LibrarySubTab.AUDIO) },
+                testTag = "lib_subtab_audio",
+                modifier = Modifier.fillMaxWidth()
             )
         }
 
@@ -280,40 +306,78 @@ fun LibraryHubScreen(
                     onDeleteVideo = onDeleteVideo,
                     contentPadding = childPadding
                 )
+                LibrarySubTab.AUDIO -> AudioLibraryContent(
+                    audios = audios,
+                    isAdmin = isAdmin,
+                    purchasedIds = purchasedIds,
+                    ensureAudioCached = ensureAudioCached,
+                    onLockedAudioClick = onLockedAudioClick,
+                    onDeleteAudio = onDeleteAudio,
+                    contentPadding = childPadding
+                )
             }
         }
     }
 }
 
 @Composable
-private fun LibrarySubTabChip(
+private fun LibraryCategoryTile(
     label: String,
+    count: Int,
     icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        modifier = Modifier
-            .height(48.dp)
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+        ),
+        tonalElevation = if (selected) 3.dp else 1.dp,
+        modifier = modifier
+            .height(56.dp)
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Surface(
+                shape = CircleShape,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            PillBadge(
+                text = "$count",
+                containerColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

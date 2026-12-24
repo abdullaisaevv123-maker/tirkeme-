@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Female
 import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Male
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PlayCircleOutline
@@ -72,6 +73,7 @@ import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
 import com.example.data.LocalV2Strings
 import com.example.data.LocalV3Strings
+import com.example.data.LocalV4Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.PurchasedFilter
 import com.example.data.UploadContentType
@@ -121,6 +123,7 @@ fun ProfileScreen(
     val w = LocalWalletStrings.current
     val v2 = LocalV2Strings.current
     val v3 = LocalV3Strings.current
+    val v4 = LocalV4Strings.current
 
     var showEditDialog by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -132,6 +135,7 @@ fun ProfileScreen(
     val videosCount = uiState.purchases.count { it.itemType == UploadContentType.VIDEO }
     val coursesCount = uiState.purchases.count { it.itemType == UploadContentType.COURSE }
     val recipesCount = uiState.purchases.count { it.itemType == UploadContentType.RECIPE }
+    val audiosCount = uiState.purchases.count { it.itemType == UploadContentType.AUDIO }
     val genderLabel = when (uiState.prefs.gender) {
         "MALE" -> v3.genderMale
         "FEMALE" -> v3.genderFemale
@@ -367,6 +371,13 @@ fun ProfileScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                PurchasedTile(
+                    icon = Icons.Outlined.Headphones,
+                    label = v4.libSubAudio,
+                    count = audiosCount,
+                    onClick = { onOpenPurchased(PurchasedFilter.AUDIO) },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }

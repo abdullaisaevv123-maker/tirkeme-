@@ -28,14 +28,16 @@ enum class AppTab(val label: String) {
     LIBRARY("Китеп"),
     SHORTS("Шортс"),
     CHAT("Чат"),
-    PROFILE("Профиль")
+    PROFILE("Профиль"),
+    ADMIN("Админ")
 }
 
 enum class LibrarySubTab {
     BOOKS,
     TRAINING,
     RECIPES,
-    VIDEOS
+    VIDEOS,
+    AUDIO
 }
 
 enum class VideoFormat(val wireValue: String) {
@@ -53,14 +55,16 @@ enum class UploadContentType {
     VIDEO,
     COURSE,
     RECIPE,
-    ARTICLE
+    ARTICLE,
+    AUDIO
 }
 
 enum class PurchasedFilter {
     BOOK,
     VIDEO,
     TRAINING,
-    RECIPE
+    RECIPE,
+    AUDIO
 }
 
 enum class GuideTopicId {
@@ -102,7 +106,8 @@ data class ReadingProgressItem(
 
 data class PdfPageItem(
     val index: Int = 0,
-    val imageUrl: String = ""
+    val imageUrl: String = "",
+    val pdfId: String = ""
 )
 
 data class SharedPdfItem(
@@ -119,6 +124,8 @@ data class SharedPdfItem(
     val isPagedMode: Boolean = false,
     val coverThumbBase64: String = "",
     val coverImageUrl: String = "",
+    val driveFileId: String = "",
+    val driveOwnerEmail: String = "",
     val language: AppLanguage = AppLanguage.KY,
     val isAdultContent: Boolean = false,
     val uploadedByUid: String,
@@ -142,6 +149,8 @@ data class SharedVideoItem(
     val language: AppLanguage = AppLanguage.KY,
     val isAdultContent: Boolean = false,
     val videoFormat: String = "SHORTS",
+    val driveFileId: String = "",
+    val driveOwnerEmail: String = "",
     val uploadedByUid: String,
     val uploadedByName: String,
     val createdAtMillis: Long
@@ -149,6 +158,41 @@ data class SharedVideoItem(
     val isLongVideo: Boolean
         get() = videoFormat.equals("LONG", ignoreCase = true)
 }
+
+data class SharedAudioItem(
+    val id: String = "",
+    val title: String = "",
+    val description: String = "",
+    val previewText: String = "",
+    val priceKgs: Int = 0,
+    val audioUrl: String = "",
+    val driveFileId: String = "",
+    val driveOwnerEmail: String = "",
+    val durationSec: Int = 0,
+    val fileSizeBytes: Long = 0L,
+    val coverImageUrl: String = "",
+    val coverThumbBase64: String = "",
+    val language: AppLanguage = AppLanguage.KY,
+    val isAdultContent: Boolean = false,
+    val uploadedByUid: String = "",
+    val uploadedByName: String = "",
+    val createdAtMillis: Long = 0L
+)
+
+data class AdminRoleItem(
+    val email: String = "",
+    val displayName: String = "",
+    val addedBy: String = "",
+    val updatedAtMillis: Long = 0L
+)
+
+data class DriveConnectionItem(
+    val email: String = "",
+    val displayName: String = "",
+    val folderId: String = "",
+    val folderName: String = "",
+    val updatedAtMillis: Long = 0L
+)
 
 data class VideoCommentItem(
     val id: String = "",
@@ -323,6 +367,10 @@ data class SupportMessageItem(
     val senderRole: SupportMessageRole = SupportMessageRole.USER,
     val text: String = "",
     val receiptThumbBase64: String = "",
+    val mediaType: String = "", // "", "IMAGE", "AUDIO"
+    val mediaUrl: String = "",
+    val audioBase64: String = "",
+    val audioDurationSec: Int = 0,
     val readByAdmin: Boolean = false,
     val readByUser: Boolean = false,
     val createdAtMillis: Long = 0L

@@ -14,6 +14,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.ADMIN_EMAIL
+import com.example.data.AdminRoleItem
 import com.example.data.AppDatabase
 import com.example.data.AppLanguage
 import com.example.data.AppTab
@@ -24,9 +25,13 @@ import com.example.data.BreathingPhase
 import com.example.data.ChapterSearchResult
 import com.example.data.CloudSyncRepository
 import com.example.data.CloudV2Repository
+import com.example.data.CloudV4Repository
 import com.example.data.CloudinaryConfigurationException
 import com.example.data.CloudinaryPdfRepository
 import com.example.data.CloudinarySettings
+import com.example.data.DriveConnectionItem
+import com.example.data.DriveFileSummary
+import com.example.data.GoogleDriveRepository
 import com.example.data.GuideTopicId
 import com.example.data.LibrarySubTab
 import com.example.data.LocalizedContent
@@ -46,6 +51,7 @@ import com.example.data.ReaderThemeMode
 import com.example.data.ReadingProgressItem
 import com.example.data.RecipeItem
 import com.example.data.SelectedMediaInfo
+import com.example.data.SharedAudioItem
 import com.example.data.SharedCourseItem
 import com.example.data.SharedPdfItem
 import com.example.data.SharedVideoItem
@@ -67,6 +73,7 @@ import com.example.data.newsStringsFor
 import com.example.data.stringsFor
 import com.example.data.supportStringsFor
 import com.example.data.v2StringsFor
+import com.example.data.v4StringsFor
 import com.example.data.walletStringsFor
 import com.example.ui.theme.ThemeMode
 import com.example.util.AppNotificationHelper
@@ -159,8 +166,18 @@ data class MainUiState(
     val pendingRecipe: RecipeItem? = null,
     val pendingLongVideo: SharedVideoItem? = null,
     val userDirectory: List<UserDirectoryItem> = emptyList(),
+    val isOwnerAdmin: Boolean = false,
+    val isCoAdmin: Boolean = false,
+    val sharedAudios: List<SharedAudioItem> = emptyList(),
+    val adminRoles: List<AdminRoleItem> = emptyList(),
+    val driveConnections: List<DriveConnectionItem> = emptyList(),
+    val driveAccessToken: String? = null,
+    val adminOpenedFromChatHub: Boolean = false,
     val toastMessage: String? = null
 ) {
+    val isEffectiveAdmin: Boolean
+        get() = isOwnerAdmin || isCoAdmin
+
     val purchasedKeys: Set<String>
         get() = purchases.map { it.id }.toSet()
 }
@@ -177,7 +194,14 @@ class AppViewModel(
     private val cloudinaryRepo: CloudinaryPdfRepository
 ) : ViewModel() {
 
-    private val isAdmin: Boolean = userEmail.equals(ADMIN_EMAIL, ignoreCase = true)
+    private val isOwnerAdmin: Boolean = userEmail.equals(ADMIN_EMAIL, ignoreCase = true)
+    private val cloudV4Repo = CloudV4Repository()
+    private val driveRepo = GoogleDriveRepository(app)
+    private val _isCoAdmin = MutableStateFlow(false)
+    private val isAdmin: Boolean
+        get() = isOwnerAdmin || _isCoAdmin.value
+    private val _isEffectiveAdminFlow = _isCoAdmin.map { co -> isOwnerAdmin || co }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, isOwnerAdmin)
 
     private val _chapters = MutableStateFlow<List<BookChapter>>(emptyList())
     private val _isLoadingBook = MutableStateFlow(true)
@@ -205,6 +229,8 @@ class AppViewModel(
     private val _isAdminStudioOpen = MutableStateFlow(false)
     private val _adminStudioInitialType = MutableStateFlow(UploadContentType.PDF)
     private val _adminStudioInitialSection = MutableStateFlow(-1)
+    private val _adminOpenedFromChatHub = MutableStateFlow(false)
+    private val _driveAccessToken = MutableStateFlow<String?>(null)
     private val _isTestingCloudinary = MutableStateFlow(false)
     private val _isSupportChatOpen = MutableStateFlow(false)
     private val _activeAdminSupportThreadId = MutableStateFlow<String?>(null)
@@ -317,6 +343,8 @@ class AppViewModel(
                     fileSizeBytes = dto.fileSizeBytes,
                     coverThumbBase64 = dto.coverThumbBase64,
                     coverImageUrl = dto.coverImageUrl,
+                    driveFileId = dto.driveFileId,
+                    driveOwnerEmail = dto.driveOwnerEmail,
                     language = parseLang(dto.language),
                     isAdultContent = dto.isAdultContent,
                     uploadedByUid = dto.uploadedByUid,
@@ -349,6 +377,8 @@ class AppViewModel(
                     language = parseLang(dto.language),
                     isAdultContent = dto.isAdultContent,
                     videoFormat = dto.videoFormat.ifBlank { VideoFormat.SHORTS.wireValue },
+                    driveFileId = dto.driveFileId,
+                    driveOwnerEmail = dto.driveOwnerEmail,
                     uploadedByUid = dto.uploadedByUid,
                     uploadedByName = dto.uploadedByName,
                     createdAtMillis = dto.createdAt?.toDate()?.time ?: 0L
@@ -406,10 +436,11 @@ class AppViewModel(
             emit(emptyList())
         }
 
-    private val safeTopUpRequests = (
-        if (isAdmin) cloudRepo.observeAllTopUpRequests(currentUserId)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val safeTopUpRequests = _isEffectiveAdminFlow.flatMapLatest { effAdmin ->
+        if (effAdmin) cloudRepo.observeAllTopUpRequests(currentUserId)
         else cloudRepo.observeUserTopUpRequests(currentUserId)
-    )
+    }
         .onEach { list -> handleTopUpNotifications(list) }
         .catch { e ->
             if (isPureCancellation(e)) throw e
@@ -423,20 +454,22 @@ class AppViewModel(
             emit(CloudinarySettings())
         }
 
-    private val safeUserSupportThread = (
-        if (isAdmin) flowOf(null)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val safeUserSupportThread = _isEffectiveAdminFlow.flatMapLatest { effAdmin ->
+        if (effAdmin) flowOf(null)
         else cloudRepo.observeUserSupportThread(currentUserId)
             .onEach { thread -> handleUserSupportNotification(thread) }
-    ).catch { e ->
+    }.catch { e ->
         if (isPureCancellation(e)) throw e
         emit(null)
     }
 
-    private val safeAllSupportThreads = (
-        if (isAdmin) cloudRepo.observeAllSupportThreads(currentUserId)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val safeAllSupportThreads = _isEffectiveAdminFlow.flatMapLatest { effAdmin ->
+        if (effAdmin) cloudRepo.observeAllSupportThreads(currentUserId)
             .onEach { list -> handleAdminSupportNotifications(list) }
         else flowOf(emptyList())
-    ).catch { e ->
+    }.catch { e ->
         if (isPureCancellation(e)) throw e
         emit(emptyList())
     }
@@ -452,23 +485,26 @@ class AppViewModel(
     private val safeActiveSupportMessages = combine(
         _isSupportChatOpen,
         _activeAdminSupportThreadId,
-        _isAdminStudioOpen
-    ) { chatOpen, adminThreadId, studioOpen ->
-        Triple(chatOpen, adminThreadId, studioOpen)
-    }.flatMapLatest { (chatOpen, adminThreadId, studioOpen) ->
+        _isAdminStudioOpen,
+        _activeTab,
+        _isEffectiveAdminFlow
+    ) { chatOpen, adminThreadId, studioOpen, tab, effAdmin ->
+        Pair(Triple(chatOpen, adminThreadId, studioOpen || tab == AppTab.ADMIN), effAdmin)
+    }.flatMapLatest { (triple, effAdmin) ->
+        val (chatOpen, adminThreadId, adminVisible) = triple
         val targetId = when {
-            isAdmin && studioOpen && !adminThreadId.isNullOrBlank() -> adminThreadId
-            !isAdmin && chatOpen -> currentUserId
+            effAdmin && adminVisible && !adminThreadId.isNullOrBlank() -> adminThreadId
+            !effAdmin && chatOpen -> currentUserId
             else -> null
         }
         if (targetId == null) flowOf(emptyList())
         else cloudRepo.observeSupportMessages(targetId, currentUserId)
             .onEach { list ->
                 if (list.isNotEmpty()) {
-                    if (isAdmin && studioOpen && !adminThreadId.isNullOrBlank()) {
+                    if (effAdmin && adminVisible && !adminThreadId.isNullOrBlank()) {
                         val hasUnread = list.any { it.senderRole != com.example.data.SupportMessageRole.ADMIN && !it.readByAdmin }
                         if (hasUnread) viewModelScope.launch { cloudRepo.markSupportThreadReadByAdmin(adminThreadId) }
-                    } else if (!isAdmin && chatOpen) {
+                    } else if (!effAdmin && chatOpen) {
                         val hasUnread = list.any { it.senderRole == com.example.data.SupportMessageRole.ADMIN && !it.readByUser }
                         if (hasUnread) viewModelScope.launch { cloudRepo.markSupportThreadReadByUser() }
                     }
@@ -480,13 +516,29 @@ class AppViewModel(
             }
     }
 
-    private val safeUserDirectory = (
-        if (isAdmin) cloudRepo.observeUserDirectory(currentUserId)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val safeUserDirectory = _isEffectiveAdminFlow.flatMapLatest { effAdmin ->
+        if (effAdmin) cloudRepo.observeUserDirectory(currentUserId)
         else flowOf(emptyList())
-    ).catch { e ->
+    }.catch { e ->
         if (isPureCancellation(e)) throw e
         emit(emptyList())
     }
+
+    private val safeSharedAudios = cloudV4Repo.observeSharedAudios()
+        .catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val safeAdminRoles = _isEffectiveAdminFlow.flatMapLatest { effAdmin ->
+        if (effAdmin) cloudV4Repo.observeAdminRoles()
+        else flowOf(emptyList())
+    }.catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val safeDriveConnections = _isEffectiveAdminFlow.flatMapLatest { effAdmin ->
+        if (effAdmin) cloudV4Repo.observeDriveConnections()
+        else flowOf(emptyList())
+    }.catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
 
     private val safeRecipes = cloudV2Repo.observeRecipes()
         .catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
@@ -646,12 +698,24 @@ class AppViewModel(
         )
     }
 
+    private val v4Bundle = combine(
+        _isCoAdmin,
+        safeSharedAudios,
+        safeAdminRoles,
+        safeDriveConnections,
+        combine(_driveAccessToken, _adminOpenedFromChatHub) { tok, fromChat -> tok to fromChat }
+    ) { coAdmin, audios, roles, conns, misc ->
+        V4Bundle(coAdmin, audios, roles, conns, misc.first, misc.second)
+    }
+
     val uiState: StateFlow<MainUiState> = combine(
         cloudBundle,
         mediaBundle,
         walletBundle,
         bookAndPdfBundle,
-        combine(overlayBundle, supportBundle, newsBundle, v2Bundle) { ov, sp, nw, v2 -> V2CombinedTail(ov, sp, nw, v2) }
+        combine(overlayBundle, supportBundle, newsBundle, v2Bundle, v4Bundle) { ov, sp, nw, v2, v4 ->
+            V2CombinedTail(ov, sp, nw, v2, v4)
+        }
     ) { cloud, media, wallet, bp, tail ->
         val overlay = tail.overlay
         val support = tail.support
@@ -722,6 +786,13 @@ class AppViewModel(
             pendingRecipe = v2.pendingRecipe,
             pendingLongVideo = v2.pendingLongVideo,
             userDirectory = v2.userDirectory,
+            isOwnerAdmin = isOwnerAdmin,
+            isCoAdmin = tail.v4.isCoAdmin,
+            sharedAudios = tail.v4.sharedAudios,
+            adminRoles = tail.v4.adminRoles,
+            driveConnections = tail.v4.driveConnections,
+            driveAccessToken = tail.v4.driveAccessToken,
+            adminOpenedFromChatHub = tail.v4.adminOpenedFromChatHub,
             toastMessage = overlay.toast
         )
     }.stateIn(
@@ -729,6 +800,7 @@ class AppViewModel(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = MainUiState(
             userId = currentUserId,
+            isOwnerAdmin = isOwnerAdmin,
             isCloudinaryConfigured = cloudinaryRepo.isConfigured,
             lastSeenNewsMillis = newsPrefs.getLong(newsLastSeenKey, 0L)
         )
@@ -744,6 +816,13 @@ class AppViewModel(
         }
         viewModelScope.launch {
             cloudRepo.ensureWalletInitialized()
+        }
+        if (!isOwnerAdmin && userEmail.isNotBlank()) {
+            viewModelScope.launch {
+                cloudV4Repo.observeMyAdminRole(userEmail).collect { co ->
+                    _isCoAdmin.value = co
+                }
+            }
         }
     }
 
@@ -978,15 +1057,21 @@ class AppViewModel(
         _activeGuideModal.value = null
     }
 
-    fun openAdminStudio(initialType: UploadContentType = UploadContentType.PDF, initialSection: Int = -1) {
+    fun openAdminStudio(
+        initialType: UploadContentType = UploadContentType.PDF,
+        initialSection: Int = -1,
+        fromChatHub: Boolean = false
+    ) {
         if (!isAdmin) return
         _adminStudioInitialType.value = initialType
         _adminStudioInitialSection.value = initialSection
+        _adminOpenedFromChatHub.value = fromChatHub
         _isAdminStudioOpen.value = true
     }
 
     fun closeAdminStudio() {
         _isAdminStudioOpen.value = false
+        _adminOpenedFromChatHub.value = false
     }
 
     fun openSupportChat() {
@@ -1041,6 +1126,124 @@ class AppViewModel(
             if (res.isFailure) {
                 _toastMessage.value = currentExtended().studioUploadFailed
             }
+        }
+    }
+
+    fun sendUserSupportPhoto(uri: Uri) {
+        if (uiState.value.userSupportThread?.awaitingAdminReply == true) {
+            _toastMessage.value = currentSupport().supportWaitToast
+            return
+        }
+        viewModelScope.launch {
+            val thumb = cloudinaryRepo.createTinyImageThumbBase64(uri, maxWidthPx = 560, quality = 65)
+            if (thumb.isBlank()) {
+                _toastMessage.value = currentExtended().studioUploadFailed
+                return@launch
+            }
+            val displayName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+            val res = cloudRepo.sendUserSupportMessage(
+                userName = displayName,
+                userEmail = userEmail,
+                text = "",
+                mediaType = "IMAGE",
+                imageBase64 = thumb
+            )
+            if (res.isFailure) _toastMessage.value = currentExtended().studioUploadFailed
+        }
+    }
+
+    fun sendUserSupportVoice(audioBase64: String, durationSec: Int) {
+        if (audioBase64.isBlank()) return
+        if (uiState.value.userSupportThread?.awaitingAdminReply == true) {
+            _toastMessage.value = currentSupport().supportWaitToast
+            return
+        }
+        viewModelScope.launch {
+            val displayName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+            val res = cloudRepo.sendUserSupportMessage(
+                userName = displayName,
+                userEmail = userEmail,
+                text = "",
+                mediaType = "AUDIO",
+                audioBase64 = audioBase64,
+                audioDurationSec = durationSec
+            )
+            if (res.isFailure) _toastMessage.value = currentExtended().studioUploadFailed
+        }
+    }
+
+    fun sendAdminSupportPhoto(thread: SupportThreadItem, uri: Uri) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            val thumb = cloudinaryRepo.createTinyImageThumbBase64(uri, maxWidthPx = 560, quality = 65)
+            if (thumb.isBlank()) {
+                _toastMessage.value = currentExtended().studioUploadFailed
+                return@launch
+            }
+            val res = cloudRepo.sendAdminSupportReply(
+                targetUserId = thread.userId,
+                targetUserName = thread.userName,
+                targetUserEmail = thread.userEmail,
+                text = "",
+                mediaType = "IMAGE",
+                imageBase64 = thumb
+            )
+            if (res.isFailure) _toastMessage.value = currentExtended().studioUploadFailed
+        }
+    }
+
+    fun sendAdminSupportVoice(thread: SupportThreadItem, audioBase64: String, durationSec: Int) {
+        if (!isAdmin || audioBase64.isBlank()) return
+        viewModelScope.launch {
+            val res = cloudRepo.sendAdminSupportReply(
+                targetUserId = thread.userId,
+                targetUserName = thread.userName,
+                targetUserEmail = thread.userEmail,
+                text = "",
+                mediaType = "AUDIO",
+                audioBase64 = audioBase64,
+                audioDurationSec = durationSec
+            )
+            if (res.isFailure) _toastMessage.value = currentExtended().studioUploadFailed
+        }
+    }
+
+    // Multi-Admin Google Drive & Role Management
+    fun setDriveAccessToken(token: String) {
+        _driveAccessToken.value = token.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun ensureDriveFolder(accessToken: String, folderName: String): Result<DriveFileSummary> =
+        driveRepo.ensureFolder(accessToken, folderName)
+
+    suspend fun listDriveFolderFiles(accessToken: String, folderId: String): Result<List<DriveFileSummary>> =
+        driveRepo.listFilesInFolder(accessToken, folderId)
+
+    fun saveDriveConnection(folderId: String, folderName: String) {
+        if (!isAdmin || userEmail.isBlank()) return
+        viewModelScope.launch {
+            val displayName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+            cloudV4Repo.saveDriveConnection(userEmail, displayName, folderId, folderName)
+        }
+    }
+
+    fun grantCoAdmin(email: String, displayName: String) {
+        if (!isOwnerAdmin) return
+        val v4 = v4StringsFor(uiState.value.prefs.language)
+        viewModelScope.launch {
+            val res = cloudV4Repo.grantCoAdmin(email, displayName, userEmail)
+            _toastMessage.value = if (res.isSuccess) v4.rolePromotedToast
+            else res.exceptionOrNull()?.localizedMessage ?: currentExtended().studioUploadFailed
+        }
+    }
+
+    fun revokeCoAdmin(email: String) {
+        if (!isOwnerAdmin) return
+        val v4 = v4StringsFor(uiState.value.prefs.language)
+        viewModelScope.launch {
+            val res = cloudV4Repo.revokeCoAdmin(email)
+            _toastMessage.value = if (res.isSuccess) v4.roleDemotedToast
+            else res.exceptionOrNull()?.localizedMessage ?: currentExtended().studioUploadFailed
         }
     }
 
@@ -1173,6 +1376,23 @@ class AppViewModel(
         )
     }
 
+    fun openPaywallForAudio(audio: SharedAudioItem) {
+        if (!isAdmin && !uiState.value.prefs.isAdult && audio.isAdultContent) {
+            _toastMessage.value = currentExtended().adultBlockedToast
+            return
+        }
+        _paywallTarget.value = PaywallTarget(
+            itemType = UploadContentType.AUDIO,
+            itemId = audio.id,
+            title = audio.title,
+            previewText = audio.previewText.ifBlank { audio.description },
+            priceKgs = audio.priceKgs,
+            coverThumbBase64 = audio.coverThumbBase64,
+            language = audio.language,
+            isAdultContent = audio.isAdultContent
+        )
+    }
+
     fun openCourseOnTrainingTab(course: SharedCourseItem) {
         val unlocked = isAdmin || course.priceKgs == 0 ||
             uiState.value.purchasedKeys.contains(PurchaseItem.keyFor(UploadContentType.COURSE, course.id))
@@ -1256,6 +1476,10 @@ class AppViewModel(
             UploadContentType.VIDEO -> openArticleTarget("VIDEO", purchase.itemId)
             UploadContentType.COURSE -> openArticleTarget("COURSE", purchase.itemId)
             UploadContentType.RECIPE -> openArticleTarget("RECIPE", purchase.itemId)
+            UploadContentType.AUDIO -> {
+                _librarySubTab.value = LibrarySubTab.AUDIO
+                _activeTab.value = AppTab.LIBRARY
+            }
             UploadContentType.ARTICLE -> Unit
         }
     }
@@ -1559,6 +1783,10 @@ class AppViewModel(
                         _librarySubTab.value = LibrarySubTab.RECIPES
                         _activeTab.value = AppTab.LIBRARY
                     }
+                    UploadContentType.AUDIO -> {
+                        _librarySubTab.value = LibrarySubTab.AUDIO
+                        _activeTab.value = AppTab.LIBRARY
+                    }
                     UploadContentType.ARTICLE -> Unit
                 }
             } else {
@@ -1676,6 +1904,53 @@ class AppViewModel(
             if (coverThumb.isBlank()) coverThumb = pdfRepo.createTinyCoverBase64(pdf)
 
             val localPdfFile = pdfRepo.getPdfFile(pdf.fileName)
+            val driveToken = _driveAccessToken.value
+            val myDriveFolder = uiState.value.driveConnections
+                .find { it.email.equals(userEmail, ignoreCase = true) }?.folderId
+            val authorName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+
+            if (!driveToken.isNullOrBlank() && !cloudinaryRepo.isConfigured) {
+                val upRes = driveRepo.uploadFileResumable(
+                    accessToken = driveToken,
+                    file = localPdfFile,
+                    mimeType = "application/pdf",
+                    displayName = "${title.ifBlank { "book" }}.pdf",
+                    folderId = myDriveFolder
+                ) { p ->
+                    _mediaUploadProgress.value = p
+                }
+                if (upRes.isSuccess) {
+                    val fileId = upRes.getOrThrow().id
+                    val publish = cloudV4Repo.publishDrivePdf(
+                        pdfId = pdf.id,
+                        title = title,
+                        description = description,
+                        previewText = previewText,
+                        priceKgs = priceKgs,
+                        freePreviewPages = freePreviewPages,
+                        driveFileId = fileId,
+                        driveOwnerEmail = userEmail,
+                        pageCount = pdf.pageCount.coerceAtLeast(1),
+                        fileSizeBytes = localPdfFile.length(),
+                        coverThumbBase64 = coverThumb,
+                        language = language,
+                        isAdultContent = isAdult,
+                        uploadedByName = authorName
+                    )
+                    _isUploadingMedia.value = false
+                    _mediaUploadProgress.value = null
+                    _mediaUploadStatusText.value = null
+                    _toastMessage.value = if (publish.isSuccess) currentExtended().studioPublishedToast
+                    else formatUploadError(publish.exceptionOrNull() ?: Exception("Firestore error"))
+                } else {
+                    _isUploadingMedia.value = false
+                    _mediaUploadProgress.value = null
+                    _mediaUploadStatusText.value = null
+                    _toastMessage.value = formatUploadError(upRes.exceptionOrNull() ?: Exception("Drive upload error"))
+                }
+                return@launch
+            }
+
             val pagesRes = cloudinaryRepo.renderAndUploadPdfPages(localPdfFile) { cur, total ->
                 _mediaUploadProgress.value = cur.toFloat() / total.coerceAtLeast(1).toFloat()
                 _mediaUploadStatusText.value = currentV2().bookUploadingPages(cur, total)
@@ -1756,8 +2031,43 @@ class AppViewModel(
             val videoSize = tempVideo.length()
             val videoId = "vid_${UUID.randomUUID().toString().replace("-", "").take(12)}"
             val authorName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+            val driveToken = _driveAccessToken.value
+            val myDriveFolder = uiState.value.driveConnections
+                .find { it.email.equals(userEmail, ignoreCase = true) }?.folderId
 
-            val publishResult: Result<Unit> = if (videoSize > 7L * 1024L * 1024L) {
+            val publishResult: Result<Unit> = if (!driveToken.isNullOrBlank()) {
+                val upRes = driveRepo.uploadFileResumable(
+                    accessToken = driveToken,
+                    file = tempVideo,
+                    mimeType = mime,
+                    displayName = "${title.ifBlank { "video" }}.$ext",
+                    folderId = myDriveFolder
+                ) { p ->
+                    _mediaUploadProgress.value = p
+                }
+                tempVideo.delete()
+                upRes.fold(
+                    onSuccess = { drvFile ->
+                        cloudV4Repo.publishDriveVideo(
+                            videoId = videoId,
+                            title = title,
+                            description = description,
+                            previewText = previewText,
+                            priceKgs = priceKgs,
+                            driveFileId = drvFile.id,
+                            driveOwnerEmail = userEmail,
+                            fileSizeBytes = videoSize,
+                            durationSec = 0,
+                            coverThumbBase64 = coverThumb,
+                            language = language,
+                            isAdultContent = isAdult,
+                            videoFormat = safeFormat,
+                            uploadedByName = authorName
+                        )
+                    },
+                    onFailure = { Result.failure(it) }
+                )
+            } else if (videoSize > 7L * 1024L * 1024L) {
                 val chunkRes = cloudinaryRepo.uploadChunkedFile(tempVideo) { cur, total ->
                     _mediaUploadProgress.value = cur.toFloat() / total.coerceAtLeast(1).toFloat()
                     _mediaUploadStatusText.value = currentV2().videoUploadingChunks(cur, total)
@@ -2048,9 +2358,9 @@ class AppViewModel(
             _toastMessage.value = currentExtended().adultBlockedToast
             return
         }
-        // Option 1: Paged books (or any book without a legacy raw PDF URL) always open in PagedBookReaderScreen
-        // so users read `freePreviewPages` free before paywall card and never hit downloadPdfToFile("").
-        if (shared.isPagedMode || shared.secureUrl.isBlank()) {
+        // Drive-linked PDFs are full downloadable PDFs (respecting price paywall)
+        val isDrivePdf = shared.driveFileId.isNotBlank() || GoogleDriveRepository.isDriveUrl(shared.secureUrl)
+        if (!isDrivePdf && (shared.isPagedMode || shared.secureUrl.isBlank())) {
             _openReaderChapterId.value = null
             _openPdfId.value = null
             _openPagedPdfId.value = shared.id
@@ -2066,7 +2376,9 @@ class AppViewModel(
     }
 
     fun openLegacyPdfFallback(shared: SharedPdfItem) {
-        if (shared.secureUrl.isBlank()) {
+        val driveKey = shared.driveFileId.ifBlank { shared.secureUrl }
+        val isDrivePdf = shared.driveFileId.isNotBlank() || GoogleDriveRepository.isDriveUrl(shared.secureUrl)
+        if (driveKey.isBlank()) {
             _toastMessage.value = currentStrings().downloadPdfFailed
             return
         }
@@ -2090,8 +2402,14 @@ class AppViewModel(
             }
             _downloadingSharedPdfId.value = shared.id
             _pdfDownloadProgress.value = 0f
-            val dl = cloudinaryRepo.downloadPdfToFile(shared.secureUrl, cacheFile) { p ->
-                _pdfDownloadProgress.value = p
+            val dl = if (isDrivePdf) {
+                driveRepo.downloadDriveFile(driveKey, cacheFile, validatePdfHeader = true) { p ->
+                    _pdfDownloadProgress.value = p
+                }
+            } else {
+                cloudinaryRepo.downloadPdfToFile(shared.secureUrl, cacheFile) { p ->
+                    _pdfDownloadProgress.value = p
+                }
             }
             dl.onSuccess { file ->
                 val registered = pdfRepo.registerSharedPdfCache(shared, file)
@@ -2100,10 +2418,10 @@ class AppViewModel(
                 _openPagedPdfId.value = null
                 _openReaderChapterId.value = null
                 _openPdfId.value = registered.id
-            }.onFailure {
+            }.onFailure { err ->
                 _downloadingSharedPdfId.value = null
                 _pdfDownloadProgress.value = 0f
-                _toastMessage.value = currentStrings().downloadPdfFailed
+                _toastMessage.value = err.localizedMessage?.take(120) ?: currentStrings().downloadPdfFailed
             }
         }
     }
@@ -2133,21 +2451,218 @@ class AppViewModel(
 
     fun isVideoCached(videoId: String): Boolean {
         val v = uiState.value.sharedVideos.find { it.id == videoId } ?: return false
-        return cloudinaryRepo.hasMediaCache("vid_${v.id}", if (v.chunkCount > 0) "mp4" else videoCacheExt(v.videoUrl))
+        return cloudinaryRepo.hasMediaCache("vid_${v.id}", if (v.chunkCount > 0 || v.driveFileId.isNotBlank()) "mp4" else videoCacheExt(v.videoUrl))
     }
 
     suspend fun ensureVideoCached(video: SharedVideoItem, onProgress: (Float) -> Unit): Result<File> {
-        val ext = if (video.chunkCount > 0) "mp4" else videoCacheExt(video.videoUrl)
+        val isDrive = video.driveFileId.isNotBlank() || GoogleDriveRepository.isDriveUrl(video.videoUrl)
+        val ext = if (video.chunkCount > 0 || isDrive) "mp4" else videoCacheExt(video.videoUrl)
         val cacheFile = cloudinaryRepo.getMediaCacheFile("vid_${video.id}", ext)
         if (cacheFile.exists() && cacheFile.length() > 0L) {
             onProgress(1f)
             return Result.success(cacheFile)
         }
-        return if (video.chunkCount > 0) {
-            val urls = cloudV2Repo.getVideoChunkUrls(video.id)
-            cloudinaryRepo.downloadAndAssembleChunks(urls, cacheFile, onProgress)
+        return when {
+            isDrive -> driveRepo.downloadDriveFile(
+                fileIdOrUrl = video.driveFileId.ifBlank { video.videoUrl },
+                destFile = cacheFile,
+                validatePdfHeader = false,
+                onProgress = onProgress
+            )
+            video.chunkCount > 0 -> {
+                val urls = cloudV2Repo.getVideoChunkUrls(video.id)
+                cloudinaryRepo.downloadAndAssembleChunks(urls, cacheFile, onProgress)
+            }
+            else -> cloudinaryRepo.downloadRawMediaToFile(video.videoUrl, cacheFile, validatePdfHeader = false, onProgress = onProgress)
+        }
+    }
+
+    suspend fun ensureAudioCached(audio: SharedAudioItem, onProgress: (Float) -> Unit): Result<File> {
+        val isDrive = audio.driveFileId.isNotBlank() || GoogleDriveRepository.isDriveUrl(audio.audioUrl)
+        val cacheFile = cloudinaryRepo.getMediaCacheFile("aud_${audio.id}", "m4a")
+        if (cacheFile.exists() && cacheFile.length() > 0L) {
+            onProgress(1f)
+            return Result.success(cacheFile)
+        }
+        return if (isDrive) {
+            driveRepo.downloadDriveFile(
+                fileIdOrUrl = audio.driveFileId.ifBlank { audio.audioUrl },
+                destFile = cacheFile,
+                validatePdfHeader = false,
+                onProgress = onProgress
+            )
         } else {
-            cloudinaryRepo.downloadRawMediaToFile(video.videoUrl, cacheFile, validatePdfHeader = false, onProgress = onProgress)
+            cloudinaryRepo.downloadRawMediaToFile(audio.audioUrl, cacheFile, validatePdfHeader = false, onProgress = onProgress)
+        }
+    }
+
+    fun publishDrivePdf(
+        driveFileId: String,
+        imageUri: Uri?,
+        title: String,
+        description: String,
+        previewText: String,
+        priceKgs: Int,
+        freePreviewPages: Int,
+        language: AppLanguage,
+        isAdult: Boolean
+    ) {
+        if (!isAdmin || _isUploadingMedia.value) return
+        viewModelScope.launch {
+            _isUploadingMedia.value = true
+            _mediaUploadProgress.value = 0.4f
+            val coverThumb = imageUri?.let { cloudinaryRepo.createTinyImageThumbBase64(it) }.orEmpty()
+            val pdfId = "drvpdf_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            val res = cloudV4Repo.publishDrivePdf(
+                pdfId = pdfId,
+                title = title,
+                description = description,
+                previewText = previewText,
+                priceKgs = priceKgs,
+                freePreviewPages = freePreviewPages,
+                driveFileId = driveFileId,
+                driveOwnerEmail = userEmail,
+                pageCount = 1,
+                fileSizeBytes = 0L,
+                coverThumbBase64 = coverThumb,
+                language = language,
+                isAdultContent = isAdult,
+                uploadedByName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+            )
+            _isUploadingMedia.value = false
+            _mediaUploadProgress.value = null
+            _toastMessage.value = if (res.isSuccess) currentExtended().studioPublishedToast
+            else formatUploadError(res.exceptionOrNull() ?: Exception("Drive PDF error"))
+        }
+    }
+
+    fun publishDriveVideo(
+        driveFileId: String,
+        coverImageUri: Uri?,
+        title: String,
+        description: String,
+        previewText: String,
+        priceKgs: Int,
+        language: AppLanguage,
+        isAdult: Boolean,
+        videoFormat: String
+    ) {
+        if (!isAdmin || _isUploadingMedia.value) return
+        viewModelScope.launch {
+            _isUploadingMedia.value = true
+            _mediaUploadProgress.value = 0.4f
+            val coverThumb = coverImageUri?.let { cloudinaryRepo.createTinyImageThumbBase64(it) }.orEmpty()
+            val videoId = "drvvid_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            val res = cloudV4Repo.publishDriveVideo(
+                videoId = videoId,
+                title = title,
+                description = description,
+                previewText = previewText,
+                priceKgs = priceKgs,
+                driveFileId = driveFileId,
+                driveOwnerEmail = userEmail,
+                fileSizeBytes = 0L,
+                durationSec = 0,
+                coverThumbBase64 = coverThumb,
+                language = language,
+                isAdultContent = isAdult,
+                videoFormat = videoFormat,
+                uploadedByName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+            )
+            _isUploadingMedia.value = false
+            _mediaUploadProgress.value = null
+            _toastMessage.value = if (res.isSuccess) currentExtended().studioPublishedToast
+            else formatUploadError(res.exceptionOrNull() ?: Exception("Drive video error"))
+        }
+    }
+
+    fun publishAdminAudio(
+        audioUri: Uri?,
+        driveFileId: String,
+        coverImageUri: Uri?,
+        title: String,
+        description: String,
+        previewText: String,
+        priceKgs: Int,
+        language: AppLanguage,
+        isAdult: Boolean
+    ) {
+        if (!isAdmin || _isUploadingMedia.value) return
+        viewModelScope.launch {
+            _isUploadingMedia.value = true
+            _mediaUploadProgress.value = 0.1f
+            val coverThumb = coverImageUri?.let { cloudinaryRepo.createTinyImageThumbBase64(it) }.orEmpty()
+            val audioId = "aud_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            var finalDriveId = driveFileId.trim()
+            var finalUrl = if (finalDriveId.isNotBlank()) GoogleDriveRepository.buildDownloadUrl(finalDriveId) else ""
+            var finalSize = 0L
+
+            if (finalDriveId.isBlank() && audioUri != null) {
+                val info = cloudinaryRepo.inspectMediaUri(audioUri).getOrNull()
+                val ext = info?.extension?.ifBlank { "mp3" } ?: "mp3"
+                val mime = info?.mimeType?.ifBlank { "audio/mpeg" } ?: "audio/mpeg"
+                val tempAudio = cloudinaryRepo.copyUriToTempFile(audioUri, "aud", ext).getOrNull()
+                if (tempAudio != null) {
+                    finalSize = tempAudio.length()
+                    val token = _driveAccessToken.value
+                    val myFolder = uiState.value.driveConnections.find { it.email.equals(userEmail, ignoreCase = true) }?.folderId
+                    if (!token.isNullOrBlank()) {
+                        val up = driveRepo.uploadFileResumable(token, tempAudio, mime, "$title.$ext", myFolder) { p ->
+                            _mediaUploadProgress.value = p
+                        }
+                        if (up.isSuccess) {
+                            finalDriveId = up.getOrThrow().id
+                            finalUrl = GoogleDriveRepository.buildDownloadUrl(finalDriveId)
+                        }
+                    } else if (cloudinaryRepo.isConfigured) {
+                        val up = cloudinaryRepo.uploadRawFile(tempAudio, mime, "mashyguu_audio") { p ->
+                            _mediaUploadProgress.value = p
+                        }
+                        finalUrl = up.getOrNull()?.secureUrl.orEmpty()
+                    }
+                    tempAudio.delete()
+                }
+            }
+
+            if (finalUrl.isBlank() && finalDriveId.isBlank()) {
+                _isUploadingMedia.value = false
+                _mediaUploadProgress.value = null
+                _toastMessage.value = currentExtended().studioUploadFailed
+                return@launch
+            }
+
+            val res = cloudV4Repo.publishSharedAudio(
+                audioId = audioId,
+                title = title,
+                description = description,
+                previewText = previewText,
+                priceKgs = priceKgs,
+                audioUrl = finalUrl,
+                driveFileId = finalDriveId,
+                driveOwnerEmail = if (finalDriveId.isNotBlank()) userEmail else "",
+                durationSec = 0,
+                fileSizeBytes = finalSize,
+                coverImageUrl = "",
+                coverThumbBase64 = coverThumb,
+                language = language,
+                isAdultContent = isAdult,
+                uploadedByName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+            )
+            _isUploadingMedia.value = false
+            _mediaUploadProgress.value = null
+            _toastMessage.value = if (res.isSuccess) currentExtended().studioPublishedToast
+            else formatUploadError(res.exceptionOrNull() ?: Exception("Audio publish error"))
+        }
+    }
+
+    fun deleteSharedAudio(audio: SharedAudioItem) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            val res = cloudV4Repo.deleteSharedAudio(audio.id)
+            if (res.isSuccess) {
+                cloudinaryRepo.removeMediaCache("aud_${audio.id}", "m4a")
+                _toastMessage.value = currentStrings().sharedDeletedToast
+            }
         }
     }
 
@@ -2645,11 +3160,21 @@ class AppViewModel(
         val userDirectory: List<UserDirectoryItem>
     )
 
+    private data class V4Bundle(
+        val isCoAdmin: Boolean,
+        val sharedAudios: List<SharedAudioItem>,
+        val adminRoles: List<AdminRoleItem>,
+        val driveConnections: List<DriveConnectionItem>,
+        val driveAccessToken: String?,
+        val adminOpenedFromChatHub: Boolean
+    )
+
     private data class V2CombinedTail(
         val overlay: OverlayBundle,
         val support: SupportBundle,
         val news: NewsBundle,
-        val v2: V2Bundle
+        val v2: V2Bundle,
+        val v4: V4Bundle
     )
 
     companion object {

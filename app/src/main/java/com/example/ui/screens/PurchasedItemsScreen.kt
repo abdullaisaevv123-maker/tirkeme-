@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material3.Card
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.LocalAppStrings
 import com.example.data.LocalV2Strings
+import com.example.data.LocalV4Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.PurchaseItem
 import com.example.data.PurchasedFilter
@@ -63,6 +65,7 @@ fun PurchasedItemsScreen(
     BackHandler(onBack = onBack)
     val s = LocalAppStrings.current
     val v2 = LocalV2Strings.current
+    val v4 = LocalV4Strings.current
     val w = LocalWalletStrings.current
 
     val targetType = when (filter) {
@@ -70,24 +73,28 @@ fun PurchasedItemsScreen(
         PurchasedFilter.VIDEO -> UploadContentType.VIDEO
         PurchasedFilter.TRAINING -> UploadContentType.COURSE
         PurchasedFilter.RECIPE -> UploadContentType.RECIPE
+        PurchasedFilter.AUDIO -> UploadContentType.AUDIO
     }
     val title = when (filter) {
         PurchasedFilter.BOOK -> v2.profileMyBooks
         PurchasedFilter.VIDEO -> v2.profileMyVideos
         PurchasedFilter.TRAINING -> v2.profileMyTraining
         PurchasedFilter.RECIPE -> v2.profileMyRecipes
+        PurchasedFilter.AUDIO -> v4.libSubAudio
     }
     val emptyText = when (filter) {
         PurchasedFilter.BOOK -> v2.purchasedEmptyBook
         PurchasedFilter.VIDEO -> v2.purchasedEmptyVideo
         PurchasedFilter.TRAINING -> v2.purchasedEmptyTraining
         PurchasedFilter.RECIPE -> v2.purchasedEmptyRecipe
+        PurchasedFilter.AUDIO -> v4.audioEmptyTitle
     }
     val icon = when (filter) {
         PurchasedFilter.BOOK -> Icons.AutoMirrored.Outlined.MenuBook
         PurchasedFilter.VIDEO -> Icons.Outlined.PlayCircleOutline
         PurchasedFilter.TRAINING -> Icons.Outlined.FitnessCenter
         PurchasedFilter.RECIPE -> Icons.Outlined.RestaurantMenu
+        PurchasedFilter.AUDIO -> Icons.Outlined.Headphones
     }
     val filtered = purchases.filter { it.itemType == targetType }
 

@@ -2,8 +2,13 @@ package com.example.ui.components
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -33,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
@@ -75,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.LocalAppStrings
 import com.example.data.LocalSupportStrings
 import com.example.data.LocalV2Strings
+import com.example.data.LocalV4Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.PaymentBankItem
 import com.example.data.PaymentSettings
@@ -112,6 +119,7 @@ fun WalletTopUpSheet(
     val w = LocalWalletStrings.current
     val sp = LocalSupportStrings.current
     val v2 = LocalV2Strings.current
+    val v4 = LocalV4Strings.current
     val context = LocalContext.current
     val hasPendingRequest = remember(myRequests) { myRequests.any { it.status == TopUpStatus.PENDING } }
 
@@ -269,6 +277,32 @@ fun WalletTopUpSheet(
                                             .padding(10.dp)
                                             .clip(RoundedCornerShape(10.dp))
                                     )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val saved = saveQrBitmapToGallery(
+                                            context = context,
+                                            bitmap = decodedQr,
+                                            fileName = "QR_${bank.name.replace(Regex("[^a-zA-Z0-9_-]"), "_")}_${System.currentTimeMillis()}"
+                                        )
+                                        Toast.makeText(
+                                            context,
+                                            if (saved) v4.qrSavedToast else v4.qrSaveFailedToast,
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("wallet_save_qr_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Download,
+                                        contentDescription = v4.qrSaveBtn,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(v4.qrSaveBtn, fontWeight = FontWeight.Bold)
                                 }
                             }
                             if (bank.accountNumber.isNotBlank()) {
@@ -493,4 +527,28 @@ fun PurchasePaywallSheet(
             }
         }
     }
+}
+
+private fun saveQrBitmapToGallery(context: Context, bitmap: Bitmap, fileName: String): Boolean {
+    return runCatching {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "$fileName.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/ChempionMen")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+        resolver.openOutputStream(uri)?.use { out ->
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+        } ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        }
+        true
+    }.getOrDefault(false)
 }

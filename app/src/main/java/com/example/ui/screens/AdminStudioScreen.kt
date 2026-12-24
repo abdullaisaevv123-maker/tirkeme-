@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.People
@@ -94,20 +95,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AdminRoleItem
 import com.example.data.AppLanguage
 import com.example.data.ArticleItem
 import com.example.data.CloudinarySettings
+import com.example.data.DriveConnectionItem
+import com.example.data.DriveFileSummary
+import com.example.data.GoogleDriveRepository
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
 import com.example.data.LocalNewsStrings
 import com.example.data.LocalSupportStrings
 import com.example.data.LocalV2Strings
 import com.example.data.LocalV3Strings
+import com.example.data.LocalV4Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.NewsItem
 import com.example.data.PaymentBankItem
 import com.example.data.RecipeItem
 import com.example.data.SelectedMediaInfo
+import com.example.data.SharedAudioItem
 import com.example.data.SharedCourseItem
 import com.example.data.SharedPdfItem
 import com.example.data.SharedVideoItem
@@ -121,9 +128,12 @@ import com.example.data.UserDirectoryItem
 import com.example.data.VideoFormat
 import com.example.ui.components.AdminArticlesSection
 import com.example.ui.components.AdminBanksManagerCard
+import com.example.ui.components.AdminDriveSection
 import com.example.ui.components.AdminNewsSection
 import com.example.ui.components.AdminRecipesSection
 import com.example.ui.components.AdminUsersSection
+import com.example.ui.components.ChatImagePreviewDialog
+import com.example.ui.components.ChatMediaInputButtons
 import com.example.ui.components.PillBadge
 import kotlinx.coroutines.launch
 
@@ -138,6 +148,7 @@ private const val SEC_RECEIPTS_BANKS = 6
 private const val SEC_SUPPORT = 7
 private const val SEC_MANAGE = 8
 private const val SEC_USERS = 9
+private const val SEC_AUDIO = 10
 
 private data class AdminLauncherCardData(
     val sectionId: Int,
@@ -156,6 +167,19 @@ private data class AdminLauncherCardData(
 @Composable
 fun AdminStudioScreen(
     initialSection: Int = SEC_LAUNCHER,
+    returnToCallerOnBack: Boolean = false,
+    bottomNavPadding: androidx.compose.ui.unit.Dp = 0.dp,
+    currentAdminEmail: String = "",
+    isOwner: Boolean = false,
+    adminRoles: List<AdminRoleItem> = emptyList(),
+    driveConnections: List<DriveConnectionItem> = emptyList(),
+    driveAccessToken: String? = null,
+    onDriveAccessToken: (String) -> Unit = {},
+    onEnsureDriveFolder: suspend (String, String) -> Result<DriveFileSummary> = { _, _ -> Result.failure(IllegalStateException()) },
+    onListDriveFiles: suspend (String, String) -> Result<List<DriveFileSummary>> = { _, _ -> Result.failure(IllegalStateException()) },
+    onSaveDriveConnection: (folderId: String, folderName: String) -> Unit = { _, _ -> },
+    onGrantAdmin: (email: String, displayName: String) -> Unit = { _, _ -> },
+    onRevokeAdmin: (email: String) -> Unit = {},
     defaultLanguage: AppLanguage,
     isCloudinaryConfigured: Boolean,
     cloudinarySettings: CloudinarySettings,
@@ -165,6 +189,7 @@ fun AdminStudioScreen(
     isUploading: Boolean,
     allPdfs: List<SharedPdfItem>,
     allVideos: List<SharedVideoItem>,
+    allAudios: List<SharedAudioItem> = emptyList(),
     allCourses: List<SharedCourseItem>,
     allRecipes: List<RecipeItem>,
     allArticles: List<ArticleItem>,
@@ -190,6 +215,17 @@ fun AdminStudioScreen(
         language: AppLanguage,
         isAdult: Boolean
     ) -> Unit,
+    onPublishDrivePdf: (
+        driveFileId: String,
+        imageUri: Uri?,
+        title: String,
+        description: String,
+        previewText: String,
+        priceKgs: Int,
+        freePreviewPages: Int,
+        language: AppLanguage,
+        isAdult: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onPublishVideo: (
         videoUri: Uri,
         coverImageUri: Uri?,
@@ -201,6 +237,28 @@ fun AdminStudioScreen(
         isAdult: Boolean,
         videoFormat: String
     ) -> Unit,
+    onPublishDriveVideo: (
+        driveFileId: String,
+        coverImageUri: Uri?,
+        title: String,
+        description: String,
+        previewText: String,
+        priceKgs: Int,
+        language: AppLanguage,
+        isAdult: Boolean,
+        videoFormat: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onPublishAudio: (
+        audioUri: Uri?,
+        driveFileId: String,
+        coverImageUri: Uri?,
+        title: String,
+        description: String,
+        previewText: String,
+        priceKgs: Int,
+        language: AppLanguage,
+        isAdult: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onPublishCourse: (
         imageUri: Uri?,
         title: String,
@@ -246,6 +304,7 @@ fun AdminStudioScreen(
     ) -> Unit,
     onDeletePdf: (SharedPdfItem) -> Unit,
     onDeleteVideo: (SharedVideoItem) -> Unit,
+    onDeleteAudio: (SharedAudioItem) -> Unit = {},
     onDeleteCourse: (SharedCourseItem) -> Unit,
     onDeleteRecipe: (RecipeItem) -> Unit,
     onDeleteArticle: (ArticleItem) -> Unit,
@@ -256,6 +315,8 @@ fun AdminStudioScreen(
     onRejectTopUp: (TopUpRequestItem) -> Unit,
     onSelectSupportThread: (SupportThreadItem?) -> Unit,
     onSendAdminReply: (SupportThreadItem, String) -> Unit,
+    onSendAdminPhoto: (SupportThreadItem, Uri) -> Unit = { _, _ -> },
+    onSendAdminVoice: (SupportThreadItem, String, Int) -> Unit = { _, _, _ -> },
     onBack: () -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -263,17 +324,19 @@ fun AdminStudioScreen(
     val sp = LocalSupportStrings.current
     val v2 = LocalV2Strings.current
     val v3 = LocalV3Strings.current
+    val v4 = LocalV4Strings.current
 
     var section by remember(initialSection) { mutableIntStateOf(initialSection) }
     var previewReceiptBase64 by remember { mutableStateOf<String?>(null) }
 
     val pendingReceiptsCount = remember(topUpRequests) { topUpRequests.count { it.status == TopUpStatus.PENDING } }
     val pendingSupportCount = remember(supportThreads) { supportThreads.sumOf { if (it.unreadCountForAdmin > 0) it.unreadCountForAdmin else if (it.hasUnreadForAdmin || it.awaitingAdminReply) 1 else 0 } }
-    val totalManagedCount = allPdfs.size + allVideos.size + allCourses.size + allRecipes.size + allArticles.size
+    val totalManagedCount = allPdfs.size + allVideos.size + allAudios.size + allCourses.size + allRecipes.size + allArticles.size
 
     val handleBack: () -> Unit = {
         when {
             section == SEC_SUPPORT && activeSupportThread != null -> onSelectSupportThread(null)
+            returnToCallerOnBack && section == initialSection -> onBack()
             section != SEC_LAUNCHER -> section = SEC_LAUNCHER
             else -> onBack()
         }
@@ -283,6 +346,7 @@ fun AdminStudioScreen(
     val topTitle = when (section) {
         SEC_PDF -> v2.adminCatPdf
         SEC_VIDEO -> v2.adminCatVideo
+        SEC_AUDIO -> v4.adminCatAudio
         SEC_RECIPE -> v2.adminCatRecipe
         SEC_COURSE -> v2.adminCatExercise
         SEC_ARTICLE -> v2.adminCatArticle
@@ -321,12 +385,14 @@ fun AdminStudioScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .padding(innerPadding)
+                .padding(bottom = bottomNavPadding)
         ) {
             when (section) {
                 SEC_LAUNCHER -> {
                     val cards = listOf(
                         AdminLauncherCardData(SEC_PDF, v2.adminCatPdf, Icons.Outlined.PictureAsPdf, Color(0xFFD97706)),
                         AdminLauncherCardData(SEC_VIDEO, v2.adminCatVideo, Icons.Outlined.VideoLibrary, Color(0xFFDC2626)),
+                        AdminLauncherCardData(SEC_AUDIO, v4.adminCatAudio, Icons.Outlined.Headphones, Color(0xFF9333EA)),
                         AdminLauncherCardData(SEC_RECIPE, v2.adminCatRecipe, Icons.Outlined.RestaurantMenu, Color(0xFF059669)),
                         AdminLauncherCardData(SEC_COURSE, v2.adminCatExercise, Icons.Outlined.FitnessCenter, Color(0xFF2563EB)),
                         AdminLauncherCardData(SEC_ARTICLE, v2.adminCatArticle, Icons.AutoMirrored.Outlined.Article, Color(0xFF7C3AED)),
@@ -389,6 +455,13 @@ fun AdminStudioScreen(
 
                 SEC_PDF -> AdminMediaUploadForm(
                     uploadType = UploadContentType.PDF,
+                    currentAdminEmail = currentAdminEmail,
+                    driveConnections = driveConnections,
+                    driveAccessToken = driveAccessToken,
+                    onDriveAccessToken = onDriveAccessToken,
+                    onEnsureDriveFolder = onEnsureDriveFolder,
+                    onListDriveFiles = onListDriveFiles,
+                    onSaveDriveConnection = onSaveDriveConnection,
                     defaultLanguage = defaultLanguage,
                     isCloudinaryConfigured = isCloudinaryConfigured,
                     cloudinarySettings = cloudinarySettings,
@@ -400,12 +473,22 @@ fun AdminStudioScreen(
                     onSaveCloudinarySettings = onSaveCloudinarySettings,
                     onTestCloudinary = onTestCloudinary,
                     onPublishPdf = onPublishPdf,
+                    onPublishDrivePdf = onPublishDrivePdf,
                     onPublishVideo = onPublishVideo,
+                    onPublishDriveVideo = onPublishDriveVideo,
+                    onPublishAudio = onPublishAudio,
                     onPublishCourse = onPublishCourse
                 )
 
                 SEC_VIDEO -> AdminMediaUploadForm(
                     uploadType = UploadContentType.VIDEO,
+                    currentAdminEmail = currentAdminEmail,
+                    driveConnections = driveConnections,
+                    driveAccessToken = driveAccessToken,
+                    onDriveAccessToken = onDriveAccessToken,
+                    onEnsureDriveFolder = onEnsureDriveFolder,
+                    onListDriveFiles = onListDriveFiles,
+                    onSaveDriveConnection = onSaveDriveConnection,
                     defaultLanguage = defaultLanguage,
                     isCloudinaryConfigured = isCloudinaryConfigured,
                     cloudinarySettings = cloudinarySettings,
@@ -417,12 +500,49 @@ fun AdminStudioScreen(
                     onSaveCloudinarySettings = onSaveCloudinarySettings,
                     onTestCloudinary = onTestCloudinary,
                     onPublishPdf = onPublishPdf,
+                    onPublishDrivePdf = onPublishDrivePdf,
                     onPublishVideo = onPublishVideo,
+                    onPublishDriveVideo = onPublishDriveVideo,
+                    onPublishAudio = onPublishAudio,
+                    onPublishCourse = onPublishCourse
+                )
+
+                SEC_AUDIO -> AdminMediaUploadForm(
+                    uploadType = UploadContentType.AUDIO,
+                    currentAdminEmail = currentAdminEmail,
+                    driveConnections = driveConnections,
+                    driveAccessToken = driveAccessToken,
+                    onDriveAccessToken = onDriveAccessToken,
+                    onEnsureDriveFolder = onEnsureDriveFolder,
+                    onListDriveFiles = onListDriveFiles,
+                    onSaveDriveConnection = onSaveDriveConnection,
+                    defaultLanguage = defaultLanguage,
+                    isCloudinaryConfigured = isCloudinaryConfigured,
+                    cloudinarySettings = cloudinarySettings,
+                    isTestingCloudinary = isTestingCloudinary,
+                    uploadProgress = uploadProgress,
+                    uploadStatusText = uploadStatusText,
+                    isUploading = isUploading,
+                    onInspectMedia = onInspectMedia,
+                    onSaveCloudinarySettings = onSaveCloudinarySettings,
+                    onTestCloudinary = onTestCloudinary,
+                    onPublishPdf = onPublishPdf,
+                    onPublishDrivePdf = onPublishDrivePdf,
+                    onPublishVideo = onPublishVideo,
+                    onPublishDriveVideo = onPublishDriveVideo,
+                    onPublishAudio = onPublishAudio,
                     onPublishCourse = onPublishCourse
                 )
 
                 SEC_COURSE -> AdminMediaUploadForm(
                     uploadType = UploadContentType.COURSE,
+                    currentAdminEmail = currentAdminEmail,
+                    driveConnections = driveConnections,
+                    driveAccessToken = driveAccessToken,
+                    onDriveAccessToken = onDriveAccessToken,
+                    onEnsureDriveFolder = onEnsureDriveFolder,
+                    onListDriveFiles = onListDriveFiles,
+                    onSaveDriveConnection = onSaveDriveConnection,
                     defaultLanguage = defaultLanguage,
                     isCloudinaryConfigured = isCloudinaryConfigured,
                     cloudinarySettings = cloudinarySettings,
@@ -434,7 +554,10 @@ fun AdminStudioScreen(
                     onSaveCloudinarySettings = onSaveCloudinarySettings,
                     onTestCloudinary = onTestCloudinary,
                     onPublishPdf = onPublishPdf,
+                    onPublishDrivePdf = onPublishDrivePdf,
                     onPublishVideo = onPublishVideo,
+                    onPublishDriveVideo = onPublishDriveVideo,
+                    onPublishAudio = onPublishAudio,
                     onPublishCourse = onPublishCourse
                 )
 
@@ -508,7 +631,9 @@ fun AdminStudioScreen(
                     AdminSupportThreadChat(
                         thread = activeSupportThread,
                         messages = activeSupportMessages,
-                        onSendReply = { onSendAdminReply(activeSupportThread, it) }
+                        onSendReply = { onSendAdminReply(activeSupportThread, it) },
+                        onSendPhoto = { uri -> onSendAdminPhoto(activeSupportThread, uri) },
+                        onSendVoice = { b64, dur -> onSendAdminVoice(activeSupportThread, b64, dur) }
                     )
                 } else {
                     LazyColumn(
@@ -572,7 +697,13 @@ fun AdminStudioScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
-                        AdminUsersSection(users = userDirectory)
+                        AdminUsersSection(
+                            users = userDirectory,
+                            isOwner = isOwner,
+                            adminRoles = adminRoles,
+                            onGrantAdmin = onGrantAdmin,
+                            onRevokeAdmin = onRevokeAdmin
+                        )
                     }
                 }
 
@@ -600,8 +731,18 @@ fun AdminStudioScreen(
                             priceBadge = if (v.priceKgs > 0) w.walletPriceBadge(v.priceKgs) else w.walletFreeBadge,
                             isAdult = v.isAdultContent,
                             title = v.title,
-                            subtitle = if (v.chunkCount > 0) "${v.chunkCount} бөлүк" else "",
+                            subtitle = if (v.driveFileId.isNotBlank()) "Google Диск" else if (v.chunkCount > 0) "${v.chunkCount} бөлүк" else "",
                             onDelete = { onDeleteVideo(v) }
+                        )
+                    }
+                    items(allAudios, key = { "m_aud_${it.id}" }) { a ->
+                        AdminManageItemRow(
+                            badge = "AUDIO • ${a.language.shortCode}",
+                            priceBadge = if (a.priceKgs > 0) w.walletPriceBadge(a.priceKgs) else w.walletFreeBadge,
+                            isAdult = a.isAdultContent,
+                            title = a.title,
+                            subtitle = if (a.driveFileId.isNotBlank()) "Google Диск" else "",
+                            onDelete = { onDeleteAudio(a) }
                         )
                     }
                     items(allCourses, key = { "m_crs_${it.id}" }) { c ->
@@ -662,6 +803,13 @@ fun AdminStudioScreen(
 @Composable
 private fun AdminMediaUploadForm(
     uploadType: UploadContentType,
+    currentAdminEmail: String,
+    driveConnections: List<DriveConnectionItem>,
+    driveAccessToken: String?,
+    onDriveAccessToken: (String) -> Unit,
+    onEnsureDriveFolder: suspend (String, String) -> Result<DriveFileSummary>,
+    onListDriveFiles: suspend (String, String) -> Result<List<DriveFileSummary>>,
+    onSaveDriveConnection: (String, String) -> Unit,
     defaultLanguage: AppLanguage,
     isCloudinaryConfigured: Boolean,
     cloudinarySettings: CloudinarySettings,
@@ -673,7 +821,10 @@ private fun AdminMediaUploadForm(
     onSaveCloudinarySettings: (CloudinarySettings) -> Unit,
     onTestCloudinary: (CloudinarySettings) -> Unit,
     onPublishPdf: (Uri, Uri?, String, String, String, Int, Int, AppLanguage, Boolean) -> Unit,
+    onPublishDrivePdf: (String, Uri?, String, String, String, Int, Int, AppLanguage, Boolean) -> Unit,
     onPublishVideo: (Uri, Uri?, String, String, String, Int, AppLanguage, Boolean, String) -> Unit,
+    onPublishDriveVideo: (String, Uri?, String, String, String, Int, AppLanguage, Boolean, String) -> Unit,
+    onPublishAudio: (Uri?, String, Uri?, String, String, String, Int, AppLanguage, Boolean) -> Unit,
     onPublishCourse: (Uri?, String, String, String, Int, String, String, Int, AppLanguage, Boolean) -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -682,6 +833,7 @@ private fun AdminMediaUploadForm(
     val sp = LocalSupportStrings.current
     val v2 = LocalV2Strings.current
     val v3 = LocalV3Strings.current
+    val v4 = LocalV4Strings.current
     val scope = rememberCoroutineScope()
 
     var targetLanguage by remember(defaultLanguage) { mutableStateOf(defaultLanguage) }
@@ -695,6 +847,7 @@ private fun AdminMediaUploadForm(
     var instructions by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("") }
     var durationText by remember { mutableStateOf("10") }
+    var driveLinkInput by remember { mutableStateOf("") }
     var mainFileUri by remember { mutableStateOf<Uri?>(null) }
     var mainFileName by remember { mutableStateOf("") }
     var mainFileSizeBytes by remember { mutableStateOf(0L) }
@@ -707,7 +860,7 @@ private fun AdminMediaUploadForm(
 
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            mainFileUri = uri; validationError = null
+            mainFileUri = uri; driveLinkInput = ""; validationError = null
             scope.launch {
                 val info = onInspectMedia(uri).getOrNull()
                 mainFileName = info?.displayName ?: "PDF"
@@ -716,9 +869,20 @@ private fun AdminMediaUploadForm(
             }
         }
     }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            mainFileUri = uri; driveLinkInput = ""; validationError = null
+            scope.launch {
+                val info = onInspectMedia(uri).getOrNull()
+                mainFileName = info?.displayName ?: "Audio"
+                mainFileSizeBytes = info?.sizeBytes ?: 0L
+                if (title.isBlank() && info != null) title = info.displayName.substringBeforeLast('.').take(80)
+            }
+        }
+    }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
-            mainFileUri = uri; validationError = null
+            mainFileUri = uri; driveLinkInput = ""; validationError = null
             scope.launch {
                 val info = onInspectMedia(uri).getOrNull()
                 mainFileName = info?.displayName ?: "Video"
@@ -737,6 +901,23 @@ private fun AdminMediaUploadForm(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (uploadType != UploadContentType.COURSE) {
+            item {
+                AdminDriveSection(
+                    currentAdminEmail = currentAdminEmail,
+                    driveConnections = driveConnections,
+                    activeAccessToken = driveAccessToken,
+                    onAccessTokenObtained = onDriveAccessToken,
+                    onEnsureFolder = onEnsureDriveFolder,
+                    onListFolderFiles = onListDriveFiles,
+                    onSaveConnection = onSaveDriveConnection,
+                    onPickDriveFile = { file ->
+                        driveLinkInput = file.webViewLink.ifBlank { file.id }
+                        mainFileUri = null
+                        if (title.isBlank()) title = file.name.substringBeforeLast('.').take(80)
+                        validationError = null
+                    }
+                )
+            }
             item {
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -851,6 +1032,27 @@ private fun AdminMediaUploadForm(
                     }
                 }
 
+                if (uploadType != UploadContentType.COURSE) {
+                    OutlinedTextField(
+                        value = driveLinkInput,
+                        onValueChange = {
+                            driveLinkInput = it.take(300)
+                            if (it.isNotBlank()) mainFileUri = null
+                            validationError = null
+                        },
+                        label = { Text(v4.driveLinkOrIdLabel) },
+                        placeholder = { Text(v4.driveLinkHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("admin_drive_link_input")
+                    )
+                    Text(
+                        text = v4.driveOrUploadDivider,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 when (uploadType) {
                     UploadContentType.PDF -> OutlinedButton(
                         onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
@@ -891,11 +1093,25 @@ private fun AdminMediaUploadForm(
                         if (mainFileSizeBytes > 7L * 1024L * 1024L) {
                             val mbStr = "%.1f".format(mainFileSizeBytes / (1024f * 1024f))
                             Text(
-                                "$mbStr MB — чоң видео автоматтык түрдө бөлүктөргө бөлүнүп жүктөлөт.",
+                                if (!driveAccessToken.isNullOrBlank()) "$mbStr MB — Google Дискке түз жүктөлөт."
+                                else "$mbStr MB — Google Диск туташтырсаңыз 1 саат+ видео да бат жүктөлөт.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
+                    }
+                    UploadContentType.AUDIO -> {
+                        OutlinedButton(
+                            onClick = { audioPicker.launch(arrayOf("audio/*")) },
+                            enabled = !isUploading,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().height(50.dp)
+                        ) {
+                            Icon(Icons.Outlined.Headphones, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (mainFileUri != null) ex.studioFileAttached(mainFileName) else v4.audioPickBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(v4.audioDriveHint, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     else -> Unit
                 }
@@ -930,6 +1146,7 @@ private fun AdminMediaUploadForm(
                     }
                 }
 
+                val extractedDriveId = GoogleDriveRepository.extractDriveId(driveLinkInput)
                 Button(
                     onClick = {
                         val cleanTitle = title.trim()
@@ -938,13 +1155,20 @@ private fun AdminMediaUploadForm(
                         when (uploadType) {
                             UploadContentType.PDF -> {
                                 val f = mainFileUri
-                                if (cleanTitle.isBlank() || f == null) validationError = ex.studioFileRequired
-                                else onPublishPdf(f, imageUri, cleanTitle, description.trim(), previewText.trim(), price, freePages, targetLanguage, isAdult)
+                                if (cleanTitle.isBlank() || (extractedDriveId.isBlank() && f == null)) validationError = ex.studioFileRequired
+                                else if (extractedDriveId.isNotBlank()) onPublishDrivePdf(extractedDriveId, imageUri, cleanTitle, description.trim(), previewText.trim(), price, freePages, targetLanguage, isAdult)
+                                else onPublishPdf(f!!, imageUri, cleanTitle, description.trim(), previewText.trim(), price, freePages, targetLanguage, isAdult)
                             }
                             UploadContentType.VIDEO -> {
                                 val f = mainFileUri
-                                if (cleanTitle.isBlank() || f == null) validationError = ex.studioFileRequired
-                                else onPublishVideo(f, imageUri, cleanTitle, description.trim(), previewText.trim(), price, targetLanguage, isAdult, videoFormat)
+                                if (cleanTitle.isBlank() || (extractedDriveId.isBlank() && f == null)) validationError = ex.studioFileRequired
+                                else if (extractedDriveId.isNotBlank()) onPublishDriveVideo(extractedDriveId, imageUri, cleanTitle, description.trim(), previewText.trim(), price, targetLanguage, isAdult, videoFormat)
+                                else onPublishVideo(f!!, imageUri, cleanTitle, description.trim(), previewText.trim(), price, targetLanguage, isAdult, videoFormat)
+                            }
+                            UploadContentType.AUDIO -> {
+                                val f = mainFileUri
+                                if (cleanTitle.isBlank() || (extractedDriveId.isBlank() && f == null)) validationError = ex.studioFileRequired
+                                else onPublishAudio(f, extractedDriveId, imageUri, cleanTitle, description.trim(), previewText.trim(), price, targetLanguage, isAdult)
                             }
                             UploadContentType.COURSE -> {
                                 if (cleanTitle.isBlank()) validationError = ex.studioFileRequired
@@ -953,7 +1177,12 @@ private fun AdminMediaUploadForm(
                             else -> Unit
                         }
                     },
-                    enabled = !isUploading && (uploadType == UploadContentType.COURSE || isCloudinaryConfigured),
+                    enabled = !isUploading && (
+                        uploadType == UploadContentType.COURSE ||
+                            extractedDriveId.isNotBlank() ||
+                            !driveAccessToken.isNullOrBlank() ||
+                            isCloudinaryConfigured
+                        ),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().height(52.dp).testTag("admin_publish_button")
                 ) {
@@ -970,10 +1199,14 @@ private fun AdminMediaUploadForm(
 private fun AdminSupportThreadChat(
     thread: SupportThreadItem,
     messages: List<SupportMessageItem>,
-    onSendReply: (String) -> Unit
+    onSendReply: (String) -> Unit,
+    onSendPhoto: (Uri) -> Unit = {},
+    onSendVoice: (String, Int) -> Unit = { _, _ -> }
 ) {
     val sp = LocalSupportStrings.current
     var replyDraft by remember(thread.userId) { mutableStateOf("") }
+    var isVoiceRecording by remember { mutableStateOf(false) }
+    var previewImageB64 by remember { mutableStateOf<String?>(null) }
     val msgListState = rememberLazyListState()
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) runCatching { msgListState.animateScrollToItem(messages.size - 1) }
@@ -990,39 +1223,57 @@ private fun AdminSupportThreadChat(
                 SupportMessageBubble(
                     message = msg,
                     isMine = isMine,
-                    isPeerRead = if (isMine) msg.readByUser else msg.readByAdmin
+                    isPeerRead = if (isMine) msg.readByUser else msg.readByAdmin,
+                    onImageClick = { b64 -> previewImageB64 = b64 }
                 )
             }
         }
         Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                OutlinedTextField(
-                    value = replyDraft,
-                    onValueChange = { replyDraft = it.take(1000) },
-                    placeholder = { Text(sp.adminSupportReplyHint) },
-                    maxLines = 3,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.weight(1f).testTag("admin_support_reply_input")
+                ChatMediaInputButtons(
+                    enabled = true,
+                    onPhotoSelected = onSendPhoto,
+                    onVoiceRecorded = onSendVoice,
+                    onRecordingStateChange = { rec, _, _, _ -> isVoiceRecording = rec }
                 )
-                FilledIconButton(
-                    onClick = {
-                        val clean = replyDraft.trim()
-                        if (clean.isNotEmpty()) {
-                            onSendReply(clean)
-                            replyDraft = ""
+                if (!isVoiceRecording) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = replyDraft,
+                            onValueChange = { replyDraft = it.take(1000) },
+                            placeholder = { Text(sp.adminSupportReplyHint) },
+                            maxLines = 3,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.weight(1f).testTag("admin_support_reply_input")
+                        )
+                        FilledIconButton(
+                            onClick = {
+                                val clean = replyDraft.trim()
+                                if (clean.isNotEmpty()) {
+                                    onSendReply(clean)
+                                    replyDraft = ""
+                                }
+                            },
+                            enabled = replyDraft.trim().isNotEmpty(),
+                            modifier = Modifier.size(48.dp).testTag("admin_support_send_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = sp.supportSendBtn)
                         }
-                    },
-                    enabled = replyDraft.trim().isNotEmpty(),
-                    modifier = Modifier.size(48.dp).testTag("admin_support_send_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = sp.supportSendBtn)
+                    }
                 }
             }
         }
+    }
+
+    previewImageB64?.let { b64 ->
+        ChatImagePreviewDialog(imageBase64 = b64, onDismiss = { previewImageB64 = null })
     }
 }
 
