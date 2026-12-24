@@ -167,6 +167,7 @@ private data class AdminLauncherCardData(
 @Composable
 fun AdminStudioScreen(
     initialSection: Int = SEC_LAUNCHER,
+    initialVideoFormat: String = VideoFormat.SHORTS.wireValue,
     returnToCallerOnBack: Boolean = false,
     bottomNavPadding: androidx.compose.ui.unit.Dp = 0.dp,
     currentAdminEmail: String = "",
@@ -482,6 +483,7 @@ fun AdminStudioScreen(
 
                 SEC_VIDEO -> AdminMediaUploadForm(
                     uploadType = UploadContentType.VIDEO,
+                    initialVideoFormat = initialVideoFormat,
                     currentAdminEmail = currentAdminEmail,
                     driveConnections = driveConnections,
                     driveAccessToken = driveAccessToken,
@@ -803,6 +805,7 @@ fun AdminStudioScreen(
 @Composable
 private fun AdminMediaUploadForm(
     uploadType: UploadContentType,
+    initialVideoFormat: String = VideoFormat.SHORTS.wireValue,
     currentAdminEmail: String,
     driveConnections: List<DriveConnectionItem>,
     driveAccessToken: String?,
@@ -837,7 +840,7 @@ private fun AdminMediaUploadForm(
     val scope = rememberCoroutineScope()
 
     var targetLanguage by remember(defaultLanguage) { mutableStateOf(defaultLanguage) }
-    var videoFormat by remember { mutableStateOf(VideoFormat.SHORTS.wireValue) }
+    var videoFormat by remember(initialVideoFormat) { mutableStateOf(VideoFormat.fromWire(initialVideoFormat).wireValue) }
     var isAdult by remember { mutableStateOf(false) }
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
@@ -848,15 +851,12 @@ private fun AdminMediaUploadForm(
     var category by remember { mutableStateOf("") }
     var durationText by remember { mutableStateOf("10") }
     var driveLinkInput by remember { mutableStateOf("") }
+    var showDriveLinkField by remember { mutableStateOf(false) }
     var mainFileUri by remember { mutableStateOf<Uri?>(null) }
     var mainFileName by remember { mutableStateOf("") }
     var mainFileSizeBytes by remember { mutableStateOf(0L) }
     var imageUri by remember { mutableStateOf<Uri?>(null) }
     var validationError by remember { mutableStateOf<String?>(null) }
-
-    var cloudNameInput by remember(cloudinarySettings.cloudName) { mutableStateOf(cloudinarySettings.cloudName) }
-    var presetInput by remember(cloudinarySettings.uploadPreset) { mutableStateOf(cloudinarySettings.uploadPreset) }
-    var showCloudEditor by remember(isCloudinaryConfigured) { mutableStateOf(!isCloudinaryConfigured) }
 
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -918,64 +918,6 @@ private fun AdminMediaUploadForm(
                     }
                 )
             }
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isCloudinaryConfigured) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                        else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isCloudinaryConfigured) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                        else MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { showCloudEditor = !showCloudEditor },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
-                                Icon(
-                                    if (isCloudinaryConfigured) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
-                                    contentDescription = null,
-                                    tint = if (isCloudinaryConfigured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                                )
-                                Text(
-                                    if (isCloudinaryConfigured) sp.cloudinaryStatusReady else sp.cloudinaryStatusMissing,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            TextButton(onClick = { showCloudEditor = !showCloudEditor }) {
-                                Text(if (showCloudEditor) s.close else ex.profileEditBtn)
-                            }
-                        }
-                        if (showCloudEditor) {
-                            OutlinedTextField(value = cloudNameInput, onValueChange = { cloudNameInput = it.trim().take(64) }, label = { Text(sp.cloudinaryCloudNameLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                            OutlinedTextField(value = presetInput, onValueChange = { presetInput = it.trim().take(128) }, label = { Text(sp.cloudinaryPresetLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = { onTestCloudinary(CloudinarySettings(cloudNameInput.trim(), presetInput.trim())) },
-                                    enabled = !isTestingCloudinary && cloudNameInput.isNotBlank() && presetInput.isNotBlank(),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    if (isTestingCloudinary) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    else Text(sp.cloudinaryTestBtn)
-                                }
-                                Button(
-                                    onClick = { onSaveCloudinarySettings(CloudinarySettings(cloudNameInput.trim(), presetInput.trim())) },
-                                    enabled = cloudNameInput.isNotBlank() && presetInput.isNotBlank(),
-                                    modifier = Modifier.weight(1f)
-                                ) { Text(sp.cloudinarySaveBtn, fontWeight = FontWeight.Bold) }
-                            }
-                        }
-                    }
-                }
-            }
         }
 
         item {
@@ -1033,24 +975,28 @@ private fun AdminMediaUploadForm(
                 }
 
                 if (uploadType != UploadContentType.COURSE) {
-                    OutlinedTextField(
-                        value = driveLinkInput,
-                        onValueChange = {
-                            driveLinkInput = it.take(300)
-                            if (it.isNotBlank()) mainFileUri = null
-                            validationError = null
-                        },
-                        label = { Text(v4.driveLinkOrIdLabel) },
-                        placeholder = { Text(v4.driveLinkHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("admin_drive_link_input")
-                    )
-                    Text(
-                        text = v4.driveOrUploadDivider,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (showDriveLinkField || driveLinkInput.isNotBlank()) {
+                        OutlinedTextField(
+                            value = driveLinkInput,
+                            onValueChange = {
+                                driveLinkInput = it.take(300)
+                                if (it.isNotBlank()) mainFileUri = null
+                                validationError = null
+                            },
+                            label = { Text(v4.driveLinkOrIdLabel) },
+                            placeholder = { Text(v4.driveLinkHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("admin_drive_link_input")
+                        )
+                    } else {
+                        TextButton(
+                            onClick = { showDriveLinkField = true },
+                            modifier = Modifier.align(Alignment.Start)
+                        ) {
+                            Text("Шилтеме аркылуу кошуу", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
 
                 when (uploadType) {
@@ -1180,8 +1126,7 @@ private fun AdminMediaUploadForm(
                     enabled = !isUploading && (
                         uploadType == UploadContentType.COURSE ||
                             extractedDriveId.isNotBlank() ||
-                            !driveAccessToken.isNullOrBlank() ||
-                            isCloudinaryConfigured
+                            !driveAccessToken.isNullOrBlank()
                         ),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().height(52.dp).testTag("admin_publish_button")

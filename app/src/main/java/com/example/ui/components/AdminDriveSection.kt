@@ -89,11 +89,27 @@ fun AdminDriveSection(
     }
 
     var folderInput by remember(myConnection?.folderName, myConnection?.folderId) {
-        mutableStateOf(myConnection?.folderName?.ifBlank { myConnection.folderId } ?: "ChempionMen")
+        mutableStateOf(myConnection?.folderName?.ifBlank { "ChempionMen" } ?: "ChempionMen")
     }
+    var isEditingFolder by remember(myConnection?.folderId) { mutableStateOf(myConnection == null) }
     var isBusy by remember { mutableStateOf(false) }
     var folderFiles by remember { mutableStateOf<List<DriveFileSummary>>(emptyList()) }
     var showFilesDialog by remember { mutableStateOf(false) }
+
+    fun autoEnsureAndSaveFolder(token: String) {
+        val targetName = folderInput.trim().ifBlank { "ChempionMen" }
+        scope.launch {
+            val res = onEnsureFolder(token, targetName)
+            res.onSuccess { folder ->
+                onSaveConnection(folder.id, folder.name)
+                isEditingFolder = false
+                Toast.makeText(context, "${folder.name} ✓", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                Toast.makeText(context, err.localizedMessage ?: v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+            }
+            isBusy = false
+        }
+    }
 
     val authLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -104,12 +120,18 @@ fun AdminDriveSection(
                 val token = authRes.accessToken
                 if (!token.isNullOrBlank()) {
                     onAccessTokenObtained(token)
-                    Toast.makeText(context, v4.driveConnectedToast(currentAdminEmail), Toast.LENGTH_SHORT).show()
+                    if (myConnection == null) {
+                        autoEnsureAndSaveFolder(token)
+                        return@rememberLauncherForActivityResult
+                    } else {
+                        Toast.makeText(context, v4.driveConnectedToast(currentAdminEmail), Toast.LENGTH_SHORT).show()
+                    }
                 } else {
                     Toast.makeText(context, v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
                 }
-            }.onFailure {
-                Toast.makeText(context, v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+            }.onFailure { err ->
+                val detail = err.localizedMessage?.take(120).orEmpty()
+                Toast.makeText(context, if (detail.isNotBlank()) "${v4.driveConnectFailedToast} ($detail)" else v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
             }
         }
         isBusy = false
@@ -132,9 +154,9 @@ fun AdminDriveSection(
                     if (pi != null) {
                         runCatching {
                             authLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                        }.onFailure {
+                        }.onFailure { err ->
                             isBusy = false
-                            Toast.makeText(context, v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, "${v4.driveConnectFailedToast} (${err.localizedMessage?.take(80).orEmpty()})", Toast.LENGTH_LONG).show()
                         }
                     } else {
                         isBusy = false
@@ -142,25 +164,31 @@ fun AdminDriveSection(
                     }
                 } else {
                     val token = res.accessToken
-                    isBusy = false
                     if (!token.isNullOrBlank()) {
                         onAccessTokenObtained(token)
-                        Toast.makeText(context, v4.driveConnectedToast(currentAdminEmail), Toast.LENGTH_SHORT).show()
+                        if (myConnection == null) {
+                            autoEnsureAndSaveFolder(token)
+                        } else {
+                            isBusy = false
+                            Toast.makeText(context, v4.driveConnectedToast(currentAdminEmail), Toast.LENGTH_SHORT).show()
+                        }
                     } else {
+                        isBusy = false
                         Toast.makeText(context, v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
                     }
                 }
             }
-            .addOnFailureListener {
+            .addOnFailureListener { err ->
                 isBusy = false
-                Toast.makeText(context, v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+                val msg = err.localizedMessage?.take(120).orEmpty()
+                Toast.makeText(context, if (msg.isNotBlank()) "${v4.driveConnectFailedToast} ($msg)" else v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
             }
     }
 
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (!activeAccessToken.isNullOrBlank() || myConnection != null) {
+            containerColor = if (!activeAccessToken.isNullOrBlank() && myConnection != null) {
                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
             } else {
                 MaterialTheme.colorScheme.surfaceContainerLow
@@ -168,7 +196,7 @@ fun AdminDriveSection(
         ),
         border = BorderStroke(
             1.dp,
-            if (!activeAccessToken.isNullOrBlank()) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            if (!activeAccessToken.isNullOrBlank() && myConnection != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
             else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = Modifier.fillMaxWidth()
@@ -188,30 +216,43 @@ fun AdminDriveSection(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = v4.driveCardTitle,
+                        text = if (myConnection != null) {
+                            "Google Диск: ${myConnection.folderName.ifBlank { "ChempionMen" }}"
+                        } else {
+                            v4.driveCardTitle
+                        },
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (myConnection != null) {
-                            v4.driveConnectedLabel(myConnection.email, myConnection.folderName.ifBlank { myConnection.folderId })
+                        text = if (!activeAccessToken.isNullOrBlank() && myConnection != null) {
+                            "${myConnection.email} ✓"
+                        } else if (myConnection != null) {
+                            myConnection.email
                         } else {
                             v4.driveNotConnected
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                if (myConnection != null && !isEditingFolder) {
+                    TextButton(onClick = { isEditingFolder = true }) {
+                        Text("Папка", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            if (activeAccessToken.isNullOrBlank() || myConnection == null) {
                 Button(
                     onClick = ::launchDriveConnect,
                     enabled = !isBusy,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f).height(48.dp).testTag("admin_drive_connect_btn")
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_drive_connect_btn")
                 ) {
                     if (isBusy) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -223,68 +264,67 @@ fun AdminDriveSection(
                 }
             }
 
-            OutlinedTextField(
-                value = folderInput,
-                onValueChange = { folderInput = it.take(120) },
-                label = { Text(v4.driveFolderLabel) },
-                leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    enabled = !isBusy && folderInput.isNotBlank(),
-                    onClick = {
-                        val pastedId = GoogleDriveRepository.extractDriveId(folderInput)
-                        val token = activeAccessToken
-                        if (!token.isNullOrBlank() && pastedId.isBlank()) {
-                            isBusy = true
-                            scope.launch {
-                                val res = onEnsureFolder(token, folderInput.trim())
-                                isBusy = false
-                                res.onSuccess { folder ->
-                                    onSaveConnection(folder.id, folder.name)
-                                    Toast.makeText(context, "${folder.name} ✓", Toast.LENGTH_SHORT).show()
-                                }.onFailure { err ->
-                                    Toast.makeText(context, err.localizedMessage ?: v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        } else if (pastedId.isNotBlank()) {
-                            onSaveConnection(pastedId, folderInput.trim().take(60))
-                            Toast.makeText(context, "✓", Toast.LENGTH_SHORT).show()
-                        } else {
-                            launchDriveConnect()
-                        }
-                    },
+            if (isEditingFolder) {
+                OutlinedTextField(
+                    value = folderInput,
+                    onValueChange = { folderInput = it.take(120) },
+                    label = { Text(v4.driveFolderLabel) },
+                    leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null) },
+                    singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f).height(48.dp)
-                ) {
-                    Text(v4.driveFolderSaveBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-
-                if (onPickDriveFile != null && !activeAccessToken.isNullOrBlank()) {
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
-                        enabled = !isBusy,
+                        enabled = !isBusy && folderInput.isNotBlank(),
                         onClick = {
-                            isBusy = true
-                            scope.launch {
-                                val res = onListFolderFiles(activeAccessToken, myConnection?.folderId.orEmpty())
-                                isBusy = false
-                                res.onSuccess { list ->
-                                    folderFiles = list
-                                    showFilesDialog = true
-                                }.onFailure {
-                                    Toast.makeText(context, v4.driveConnectFailedToast, Toast.LENGTH_SHORT).show()
-                                }
+                            val pastedId = GoogleDriveRepository.extractDriveId(folderInput)
+                            val token = activeAccessToken
+                            if (!token.isNullOrBlank() && pastedId.isBlank()) {
+                                isBusy = true
+                                autoEnsureAndSaveFolder(token)
+                            } else if (pastedId.isNotBlank()) {
+                                onSaveConnection(pastedId, folderInput.trim().take(60))
+                                isEditingFolder = false
+                                Toast.makeText(context, "✓", Toast.LENGTH_SHORT).show()
+                            } else {
+                                launchDriveConnect()
                             }
                         },
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f).height(48.dp)
                     ) {
-                        Text(v4.drivePickFromFolderBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(v4.driveFolderSaveBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    if (myConnection != null) {
+                        TextButton(
+                            onClick = { isEditingFolder = false },
+                            modifier = Modifier.height(48.dp)
+                        ) { Text(s.close) }
+                    }
+                }
+            }
+
+            if (onPickDriveFile != null && !activeAccessToken.isNullOrBlank() && myConnection != null && !isEditingFolder) {
+                OutlinedButton(
+                    enabled = !isBusy,
+                    onClick = {
+                        isBusy = true
+                        scope.launch {
+                            val res = onListFolderFiles(activeAccessToken, myConnection.folderId)
+                            isBusy = false
+                            res.onSuccess { list ->
+                                folderFiles = list
+                                showFilesDialog = true
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.localizedMessage ?: v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Text(v4.drivePickFromFolderBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

@@ -36,11 +36,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AppTab
 import com.example.data.BookLibraryThemes
+import com.example.data.LibrarySubTab
 import com.example.data.LocalV2Strings
 import com.example.data.LocalizedContent
 import com.example.data.PurchaseItem
 import com.example.data.TopUpStatus
 import com.example.data.UploadContentType
+import com.example.data.VideoFormat
 import com.example.ui.components.FloatingNavBar
 import com.example.ui.components.GuideDetailSheet
 import com.example.ui.components.PurchasePaywallSheet
@@ -69,6 +71,7 @@ fun MashyguuApp(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val timerState by viewModel.timerState.collectAsStateWithLifecycle()
+    val adminInitialVideoFormat by viewModel.adminStudioInitialVideoFormat.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val v2 = LocalV2Strings.current
     val context = LocalContext.current
@@ -350,6 +353,7 @@ fun MashyguuApp(
             uiState.isAdminStudioOpen && isAdmin -> {
                 AdminStudioScreen(
                     initialSection = uiState.adminStudioInitialSection,
+                    initialVideoFormat = adminInitialVideoFormat,
                     returnToCallerOnBack = uiState.adminOpenedFromChatHub,
                     bottomNavPadding = 0.dp,
                     currentAdminEmail = userEmail,
@@ -451,6 +455,14 @@ fun MashyguuApp(
                                 articles = visibleArticles,
                                 latestNews = latestNews,
                                 hasUnreadNews = hasUnreadNews,
+                                isAdmin = isAdmin,
+                                onAdminAddArticle = {
+                                    viewModel.openAdminStudio(
+                                        UploadContentType.ARTICLE,
+                                        initialSection = 4,
+                                        fromChatHub = true
+                                    )
+                                },
                                 onOpenWallet = { viewModel.openWalletSheet() },
                                 onOpenNews = { viewModel.openNewsScreen() },
                                 onOpenArticleTarget = { t, id -> viewModel.openArticleTarget(t, id) },
@@ -505,6 +517,36 @@ fun MashyguuApp(
                                 ensureAudioCached = { a, p -> viewModel.ensureAudioCached(a, p) },
                                 onLockedAudioClick = { viewModel.openPaywallForAudio(it) },
                                 onDeleteAudio = { viewModel.deleteSharedAudio(it) },
+                                onAdminAddClick = { subTab ->
+                                    when (subTab) {
+                                        LibrarySubTab.BOOKS -> viewModel.openAdminStudio(
+                                            UploadContentType.PDF,
+                                            initialSection = 0,
+                                            fromChatHub = true
+                                        )
+                                        LibrarySubTab.TRAINING -> viewModel.openAdminStudio(
+                                            UploadContentType.COURSE,
+                                            initialSection = 3,
+                                            fromChatHub = true
+                                        )
+                                        LibrarySubTab.RECIPES -> viewModel.openAdminStudio(
+                                            UploadContentType.RECIPE,
+                                            initialSection = 2,
+                                            fromChatHub = true
+                                        )
+                                        LibrarySubTab.VIDEOS -> viewModel.openAdminStudio(
+                                            UploadContentType.VIDEO,
+                                            initialSection = 1,
+                                            fromChatHub = true,
+                                            initialVideoFormat = VideoFormat.LONG.wireValue
+                                        )
+                                        LibrarySubTab.AUDIO -> viewModel.openAdminStudio(
+                                            UploadContentType.AUDIO,
+                                            initialSection = 10,
+                                            fromChatHub = true
+                                        )
+                                    }
+                                },
                                 contentPadding = contentPad
                             )
 
@@ -520,7 +562,14 @@ fun MashyguuApp(
                                 getStreamUrl = { viewModel.directStreamUrlForVideo(it) },
                                 isVideoCached = { viewModel.isVideoCached(it) },
                                 onLockedVideoClick = { viewModel.openPaywallForVideo(it) },
-                                onOpenAdminUpload = { viewModel.openAdminStudio(UploadContentType.VIDEO, initialSection = 1) },
+                                onOpenAdminUpload = {
+                                    viewModel.openAdminStudio(
+                                        UploadContentType.VIDEO,
+                                        initialSection = 1,
+                                        fromChatHub = true,
+                                        initialVideoFormat = VideoFormat.SHORTS.wireValue
+                                    )
+                                },
                                 onDeleteVideo = { viewModel.deleteSharedVideo(it) },
                                 onObserveVideoSocial = { viewModel.observeVideoSocial(it) },
                                 onToggleLike = { vidId, liked -> viewModel.toggleVideoLike(vidId, liked) },

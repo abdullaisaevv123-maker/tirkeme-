@@ -180,6 +180,7 @@ class GoogleDriveRepository(
 
     /**
      * Finds or creates a folder in the connected Google Drive account.
+     * Throws clear 401/403 errors if the token expired or Drive API is not enabled/permitted.
      */
     suspend fun ensureFolder(accessToken: String, folderName: String): Result<DriveFileSummary> =
         withContext(Dispatchers.IO) {
@@ -196,8 +197,15 @@ class GoogleDriveRepository(
                     .get()
                     .build()
                 client.newCall(searchReq).execute().use { resp ->
+                    val text = resp.body?.string().orEmpty()
+                    if (resp.code == 401) {
+                        throw IOException("Google Drive токени эскирген (401). Кайра туташтырыңыз.")
+                    }
+                    if (resp.code == 403) {
+                        throw IOException(formatDriveHttpError(403, text))
+                    }
                     if (resp.isSuccessful) {
-                        val json = JSONObject(resp.body?.string().orEmpty())
+                        val json = JSONObject(text)
                         val files = json.optJSONArray("files") ?: JSONArray()
                         if (files.length() > 0) {
                             val obj = files.getJSONObject(0)
@@ -220,11 +228,13 @@ class GoogleDriveRepository(
                 val createReq = Request.Builder()
                     .url("https://www.googleapis.com/drive/v3/files?fields=id,name,mimeType,webViewLink")
                     .header("Authorization", "Bearer $accessToken")
-                    .post(meta.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .post(meta.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
                     .build()
                 client.newCall(createReq).execute().use { resp ->
                     val text = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) throw IOException("Drive folder error (${resp.code}): ${text.take(180)}")
+                    if (!resp.isSuccessful) {
+                        throw IOException(formatDriveHttpError(resp.code, text))
+                    }
                     val obj = JSONObject(text)
                     DriveFileSummary(
                         id = obj.getString("id"),
@@ -236,6 +246,93 @@ class GoogleDriveRepository(
                 }
             }
         }
+
+    private fun formatDriveHttpError(code: Int, body: String): String {
+        val reason = runCatching {
+            val errObj = JSONObject(body).optJSONObject("error")
+            val msg = errObj?.optString("message").orEmpty()
+            val detail = errObj?.optJSONArray("errors")?.optJSONObject(0)?.optString("reason").orEmpty()
+            listOf(detail, msg).filter { it.isNotBlank() }.joinToString(": ")
+        }.getOrDefault(body.take(140))
+        return when (code) {
+            401 -> "Google Drive токени эскирген (401). Кайра туташтырыңыз."
+            403 -> "Google Drive 403 (${reason.ifBlank { "уруксат жок" }}). Drive API күйгүзүлгөнүн жана аккаунт туташтырылганын текшериңиз."
+            else -> "Google Drive ($code): ${reason.take(140)}"
+        }
+    }
+
+    /**
+     * Uploads using the saved folder ID when possible. If that folder belongs to another account,
+     * was deleted, or returns 403/404 under `drive.file`, automatically creates/uses the current
+     * account's own folder (or Drive root as last resort) so uploads never stall with folder 403.
+     */
+    suspend fun uploadWithFolderRecovery(
+        accessToken: String,
+        file: File,
+        mimeType: String,
+        displayName: String,
+        savedFolderId: String?,
+        fallbackFolderName: String = "ChempionMen",
+        onFolderRecovered: (DriveFileSummary) -> Unit = {},
+        onProgress: (Float) -> Unit = {}
+    ): Result<DriveFileSummary> = withContext(Dispatchers.IO) {
+        val cleanSaved = savedFolderId?.trim()?.takeIf { it.isNotBlank() }
+        // First attempt with saved folder (or auto-create folder if none saved)
+        val initialFolderId = if (cleanSaved != null) {
+            cleanSaved
+        } else {
+            val ensured = ensureFolder(accessToken, fallbackFolderName).getOrNull()
+            if (ensured != null) {
+                onFolderRecovered(ensured)
+                ensured.id
+            } else null
+        }
+
+        val firstAttempt = uploadFileResumable(
+            accessToken = accessToken,
+            file = file,
+            mimeType = mimeType,
+            displayName = displayName,
+            folderId = initialFolderId,
+            onProgress = onProgress
+        )
+        if (firstAttempt.isSuccess) return@withContext firstAttempt
+
+        val errMsg = firstAttempt.exceptionOrNull()?.message.orEmpty()
+        val isFolderIssue = initialFolderId != null && (
+            errMsg.contains("403") ||
+                errMsg.contains("404") ||
+                errMsg.contains("insufficientFilePermissions", ignoreCase = true) ||
+                errMsg.contains("notFound", ignoreCase = true) ||
+                errMsg.contains("appNotAuthorizedToFile", ignoreCase = true)
+            )
+        if (!isFolderIssue) return@withContext firstAttempt
+
+        // Create a fresh folder owned by this app & current account and retry
+        val recoveredFolder = ensureFolder(accessToken, fallbackFolderName).getOrNull()
+        if (recoveredFolder != null && recoveredFolder.id != initialFolderId) {
+            onFolderRecovered(recoveredFolder)
+            val retryInNewFolder = uploadFileResumable(
+                accessToken = accessToken,
+                file = file,
+                mimeType = mimeType,
+                displayName = displayName,
+                folderId = recoveredFolder.id,
+                onProgress = onProgress
+            )
+            if (retryInNewFolder.isSuccess) return@withContext retryInNewFolder
+        }
+
+        // Last resort: upload directly to current account's Drive root (no parents restriction)
+        uploadFileResumable(
+            accessToken = accessToken,
+            file = file,
+            mimeType = mimeType,
+            displayName = displayName,
+            folderId = null,
+            onProgress = onProgress
+        )
+    }
 
     /**
      * Resumable chunked upload to Google Drive (supports 1-hour videos, large PDFs, audio).
@@ -250,33 +347,34 @@ class GoogleDriveRepository(
         onProgress: (Float) -> Unit = {}
     ): Result<DriveFileSummary> = withContext(Dispatchers.IO) {
         runCatching {
-            require(file.exists() && file.length() > 0L) { "Empty file" }
+            require(file.exists() && file.length() > 0L) { "Файл бош же окулган жок." }
+            val safeMime = mimeType.trim().ifBlank { "application/octet-stream" }
             val totalSize = file.length()
 
             val meta = JSONObject().apply {
                 put("name", displayName.trim().ifBlank { file.name }.take(120))
                 if (!folderId.isNullOrBlank()) {
-                    put("parents", JSONArray().put(folderId))
+                    put("parents", JSONArray().put(folderId.trim()))
                 }
             }
             val initReq = Request.Builder()
                 .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size,webViewLink")
                 .header("Authorization", "Bearer $accessToken")
-                .header("X-Upload-Content-Type", mimeType)
+                .header("X-Upload-Content-Type", safeMime)
                 .header("X-Upload-Content-Length", totalSize.toString())
-                .post(meta.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .post(meta.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
                 .build()
 
             val uploadUrl = client.newCall(initReq).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     val err = resp.body?.string().orEmpty()
-                    throw IOException("Drive init failed (${resp.code}): ${err.take(200)}")
+                    throw IOException(formatDriveHttpError(resp.code, err))
                 }
                 resp.header("Location") ?: throw IOException("Drive missing resumable Location header")
             }
 
-            // Upload in 2 MB chunks (multiple of 256 KB as required by Google Drive API)
-            val chunkSize = 2 * 1024 * 1024
+            // Upload in 4 MB chunks (exact multiple of 256 KB as required by Google Drive API)
+            val chunkSize = 4 * 1024 * 1024
             var offset = 0L
             var createdJson: JSONObject? = null
             RandomAccessFile(file, "r").use { raf ->
@@ -288,29 +386,61 @@ class GoogleDriveRepository(
                     if (read <= 0) break
                     val endByte = offset + read - 1
                     val chunkBytes = if (read == buffer.size) buffer else buffer.copyOf(read)
-                    val putReq = Request.Builder()
-                        .url(uploadUrl)
-                        .header("Content-Range", "bytes $offset-$endByte/$totalSize")
-                        .put(chunkBytes.toRequestBody(mimeType.toMediaType()))
-                        .build()
 
-                    client.newCall(putReq).execute().use { resp ->
-                        when (resp.code) {
-                            308 -> {
-                                // Resume incomplete — advance offset
-                                offset += read
-                                onProgress((offset.toFloat() / totalSize.toFloat()).coerceIn(0f, 0.99f))
+                    var attempt = 0
+                    var chunkDone = false
+                    var lastErr: IOException? = null
+                    while (attempt < 3 && !chunkDone) {
+                        attempt += 1
+                        val putReq = Request.Builder()
+                            .url(uploadUrl)
+                            .header("Content-Range", "bytes $offset-$endByte/$totalSize")
+                            .put(chunkBytes.toRequestBody(safeMime.toMediaType()))
+                            .build()
+                        try {
+                            client.newCall(putReq).execute().use { resp ->
+                                when (resp.code) {
+                                    308 -> {
+                                        val rangeHeader = resp.header("Range")
+                                        val parsedEnd = rangeHeader
+                                            ?.substringAfter('-', "")
+                                            ?.trim()
+                                            ?.toLongOrNull()
+                                        offset = if (parsedEnd != null && parsedEnd >= offset) {
+                                            parsedEnd + 1L
+                                        } else {
+                                            offset + read
+                                        }
+                                        onProgress((offset.toFloat() / totalSize.toFloat()).coerceIn(0f, 0.99f))
+                                        chunkDone = true
+                                    }
+                                    200, 201 -> {
+                                        offset = totalSize
+                                        createdJson = JSONObject(resp.body?.string().orEmpty())
+                                        onProgress(1f)
+                                        chunkDone = true
+                                    }
+                                    500, 502, 503, 504 -> {
+                                        lastErr = IOException(formatDriveHttpError(resp.code, resp.body?.string().orEmpty()))
+                                        if (attempt < 3) Thread.sleep(1000L * attempt)
+                                    }
+                                    else -> {
+                                        val err = resp.body?.string().orEmpty()
+                                        throw IOException(formatDriveHttpError(resp.code, err))
+                                    }
+                                }
                             }
-                            200, 201 -> {
-                                offset += read
-                                createdJson = JSONObject(resp.body?.string().orEmpty())
-                                onProgress(1f)
-                            }
-                            else -> {
-                                val err = resp.body?.string().orEmpty()
-                                throw IOException("Drive upload failed (${resp.code}): ${err.take(200)}")
+                        } catch (io: IOException) {
+                            lastErr = io
+                            if (attempt < 3 && !io.message.orEmpty().contains("401") && !io.message.orEmpty().contains("403")) {
+                                Thread.sleep(1000L * attempt)
+                            } else {
+                                throw io
                             }
                         }
+                    }
+                    if (!chunkDone) {
+                        throw (lastErr ?: IOException("Drive upload failed"))
                     }
                 }
             }
@@ -324,7 +454,7 @@ class GoogleDriveRepository(
             DriveFileSummary(
                 id = fileId,
                 name = obj.optString("name", displayName),
-                mimeType = obj.optString("mimeType", mimeType),
+                mimeType = obj.optString("mimeType", safeMime),
                 sizeBytes = obj.optLong("size", totalSize),
                 webViewLink = obj.optString("webViewLink", buildPreviewUrl(fileId))
             )
@@ -341,7 +471,7 @@ class GoogleDriveRepository(
                 val req = Request.Builder()
                     .url("https://www.googleapis.com/drive/v3/files/$fileId/permissions")
                     .header("Authorization", "Bearer $accessToken")
-                    .post(perm.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .post(perm.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
                     .build()
                 client.newCall(req).execute().use { it.isSuccessful }
             }.getOrDefault(false)

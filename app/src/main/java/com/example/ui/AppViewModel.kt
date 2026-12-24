@@ -229,8 +229,19 @@ class AppViewModel(
     private val _isAdminStudioOpen = MutableStateFlow(false)
     private val _adminStudioInitialType = MutableStateFlow(UploadContentType.PDF)
     private val _adminStudioInitialSection = MutableStateFlow(-1)
+    private val _adminStudioInitialVideoFormat = MutableStateFlow(VideoFormat.SHORTS.wireValue)
+    val adminStudioInitialVideoFormat: StateFlow<String> = _adminStudioInitialVideoFormat.asStateFlow()
     private val _adminOpenedFromChatHub = MutableStateFlow(false)
     private val _driveAccessToken = MutableStateFlow<String?>(null)
+    private val drivePrefs = app.getSharedPreferences("mashyguu_drive_prefs", Context.MODE_PRIVATE)
+    private val _localDriveFolder = MutableStateFlow<Pair<String, String>?>(
+        run {
+            val key = userEmail.trim().lowercase()
+            val id = drivePrefs.getString("folder_id_$key", "").orEmpty()
+            val name = drivePrefs.getString("folder_name_$key", "").orEmpty()
+            if (id.isNotBlank()) id to name.ifBlank { "ChempionMen" } else null
+        }
+    )
     private val _isTestingCloudinary = MutableStateFlow(false)
     private val _isSupportChatOpen = MutableStateFlow(false)
     private val _activeAdminSupportThreadId = MutableStateFlow<String?>(null)
@@ -535,10 +546,36 @@ class AppViewModel(
     }.catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val safeDriveConnections = _isEffectiveAdminFlow.flatMapLatest { effAdmin ->
-        if (effAdmin) cloudV4Repo.observeDriveConnections()
-        else flowOf(emptyList())
-    }.catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
+    private val safeDriveConnections = combine(
+        _isEffectiveAdminFlow.flatMapLatest { effAdmin ->
+            if (effAdmin) cloudV4Repo.observeDriveConnections()
+            else flowOf(emptyList())
+        }.catch { e ->
+            if (isPureCancellation(e)) throw e
+            emit(emptyList())
+        },
+        _localDriveFolder
+    ) { remote, localPair ->
+        val hasMine = remote.any { it.email.equals(userEmail, ignoreCase = true) && it.folderId.isNotBlank() }
+        if (hasMine || localPair == null || userEmail.isBlank()) {
+            val mine = remote.find { it.email.equals(userEmail, ignoreCase = true) && it.folderId.isNotBlank() }
+            if (mine != null) {
+                val key = userEmail.trim().lowercase()
+                drivePrefs.edit()
+                    .putString("folder_id_$key", mine.folderId)
+                    .putString("folder_name_$key", mine.folderName.ifBlank { "ChempionMen" })
+                    .apply()
+            }
+            remote
+        } else {
+            remote + DriveConnectionItem(
+                email = userEmail.trim().lowercase(),
+                displayName = userEmail.substringBefore("@"),
+                folderId = localPair.first,
+                folderName = localPair.second
+            )
+        }
+    }
 
     private val safeRecipes = cloudV2Repo.observeRecipes()
         .catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
@@ -984,14 +1021,6 @@ class AppViewModel(
             var coverThumb = ""
             if (imageUri != null) {
                 coverThumb = cloudinaryRepo.createTinyImageThumbBase64(imageUri, maxWidthPx = 480, quality = 65)
-                if (cloudinaryRepo.isConfigured) {
-                    val compressed = cloudinaryRepo.createCompressedImageFile(imageUri, maxSidePx = 1280, quality = 80).getOrNull()
-                    if (compressed != null) {
-                        val uploaded = cloudinaryRepo.uploadRawFile(compressed, "image/jpeg", "mashyguu_news")
-                        coverUrl = uploaded.getOrNull()?.secureUrl.orEmpty()
-                        compressed.delete()
-                    }
-                }
             }
             val authorName = uiState.value.prefs.displayName.ifBlank { currentNewsStrings().authorAdmin }
             val newsId = "n_${UUID.randomUUID().toString().replace("-", "").take(12)}"
@@ -1029,16 +1058,11 @@ class AppViewModel(
     }
 
     private fun formatUploadError(err: Throwable, fileSizeBytes: Long = 0L): String {
-        if (err is CloudinaryConfigurationException) return currentExtended().studioMissingSecrets
         val clean = err.message.orEmpty()
             .replace(Regex("[\r\n]+"), " ")
             .trim()
-            .take(160)
-        val sizeHint = if (fileSizeBytes > 10_000_000L) {
-            val mb = String.format(java.util.Locale.US, "%.1f", fileSizeBytes / 1_048_576.0)
-            " " + currentSupport().videoSizeWarning(mb)
-        } else ""
-        return (if (clean.isNotBlank()) "${currentExtended().studioUploadFailed} ($clean)" else currentExtended().studioUploadFailed) + sizeHint
+            .take(180)
+        return if (clean.isNotBlank()) "${currentExtended().studioUploadFailed} ($clean)" else currentExtended().studioUploadFailed
     }
 
     fun selectTab(tab: AppTab) {
@@ -1060,11 +1084,13 @@ class AppViewModel(
     fun openAdminStudio(
         initialType: UploadContentType = UploadContentType.PDF,
         initialSection: Int = -1,
-        fromChatHub: Boolean = false
+        fromChatHub: Boolean = false,
+        initialVideoFormat: String = VideoFormat.SHORTS.wireValue
     ) {
         if (!isAdmin) return
         _adminStudioInitialType.value = initialType
         _adminStudioInitialSection.value = initialSection
+        _adminStudioInitialVideoFormat.value = VideoFormat.fromWire(initialVideoFormat).wireValue
         _adminOpenedFromChatHub.value = fromChatHub
         _isAdminStudioOpen.value = true
     }
@@ -1219,8 +1245,27 @@ class AppViewModel(
     suspend fun listDriveFolderFiles(accessToken: String, folderId: String): Result<List<DriveFileSummary>> =
         driveRepo.listFilesInFolder(accessToken, folderId)
 
+    private fun resolvedDriveFolderId(): String? {
+        val fromCloud = uiState.value.driveConnections
+            .find { it.email.equals(userEmail, ignoreCase = true) }?.folderId
+            ?.takeIf { it.isNotBlank() }
+        return fromCloud ?: _localDriveFolder.value?.first?.takeIf { it.isNotBlank() }
+    }
+
+    private fun saveDriveFolderLocally(folderId: String, folderName: String) {
+        if (userEmail.isBlank() || folderId.isBlank()) return
+        val key = userEmail.trim().lowercase()
+        val cleanName = folderName.trim().ifBlank { "ChempionMen" }
+        drivePrefs.edit()
+            .putString("folder_id_$key", folderId.trim())
+            .putString("folder_name_$key", cleanName)
+            .apply()
+        _localDriveFolder.value = folderId.trim() to cleanName
+    }
+
     fun saveDriveConnection(folderId: String, folderName: String) {
         if (!isAdmin || userEmail.isBlank()) return
+        saveDriveFolderLocally(folderId, folderName)
         viewModelScope.launch {
             val displayName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
             cloudV4Repo.saveDriveConnection(userEmail, displayName, folderId, folderName)
@@ -1891,99 +1936,62 @@ class AppViewModel(
                 return@launch
             }
             val pdf = localRes.getOrThrow()
-            var coverUrl = ""
             var coverThumb = ""
             if (imageUri != null) {
                 coverThumb = cloudinaryRepo.createTinyImageThumbBase64(imageUri)
-                val imgFile = cloudinaryRepo.createCompressedImageFile(imageUri).getOrNull()
-                if (imgFile != null) {
-                    coverUrl = cloudinaryRepo.uploadRawFile(imgFile, "image/jpeg", "mashyguu_images").getOrNull()?.secureUrl.orEmpty()
-                    imgFile.delete()
-                }
             }
             if (coverThumb.isBlank()) coverThumb = pdfRepo.createTinyCoverBase64(pdf)
 
             val localPdfFile = pdfRepo.getPdfFile(pdf.fileName)
             val driveToken = _driveAccessToken.value
-            val myDriveFolder = uiState.value.driveConnections
-                .find { it.email.equals(userEmail, ignoreCase = true) }?.folderId
             val authorName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
 
-            if (!driveToken.isNullOrBlank() && !cloudinaryRepo.isConfigured) {
-                val upRes = driveRepo.uploadFileResumable(
-                    accessToken = driveToken,
-                    file = localPdfFile,
-                    mimeType = "application/pdf",
-                    displayName = "${title.ifBlank { "book" }}.pdf",
-                    folderId = myDriveFolder
-                ) { p ->
-                    _mediaUploadProgress.value = p
-                }
-                if (upRes.isSuccess) {
-                    val fileId = upRes.getOrThrow().id
-                    val publish = cloudV4Repo.publishDrivePdf(
-                        pdfId = pdf.id,
-                        title = title,
-                        description = description,
-                        previewText = previewText,
-                        priceKgs = priceKgs,
-                        freePreviewPages = freePreviewPages,
-                        driveFileId = fileId,
-                        driveOwnerEmail = userEmail,
-                        pageCount = pdf.pageCount.coerceAtLeast(1),
-                        fileSizeBytes = localPdfFile.length(),
-                        coverThumbBase64 = coverThumb,
-                        language = language,
-                        isAdultContent = isAdult,
-                        uploadedByName = authorName
-                    )
-                    _isUploadingMedia.value = false
-                    _mediaUploadProgress.value = null
-                    _mediaUploadStatusText.value = null
-                    _toastMessage.value = if (publish.isSuccess) currentExtended().studioPublishedToast
-                    else formatUploadError(publish.exceptionOrNull() ?: Exception("Firestore error"))
-                } else {
-                    _isUploadingMedia.value = false
-                    _mediaUploadProgress.value = null
-                    _mediaUploadStatusText.value = null
-                    _toastMessage.value = formatUploadError(upRes.exceptionOrNull() ?: Exception("Drive upload error"))
-                }
+            if (driveToken.isNullOrBlank()) {
+                _isUploadingMedia.value = false
+                _mediaUploadProgress.value = null
+                _mediaUploadStatusText.value = null
+                _toastMessage.value = "Биринчи Google Дискти туташтырыңыз."
                 return@launch
             }
 
-            val pagesRes = cloudinaryRepo.renderAndUploadPdfPages(localPdfFile, uniquePrefix = pdf.id) { cur, total ->
-                _mediaUploadProgress.value = cur.toFloat() / total.coerceAtLeast(1).toFloat()
-                _mediaUploadStatusText.value = currentV2().bookUploadingPages(cur, total)
+            val upRes = driveRepo.uploadWithFolderRecovery(
+                accessToken = driveToken,
+                file = localPdfFile,
+                mimeType = "application/pdf",
+                displayName = "${title.ifBlank { "book" }}.pdf",
+                savedFolderId = resolvedDriveFolderId(),
+                onFolderRecovered = { folder -> saveDriveConnection(folder.id, folder.name) }
+            ) { p ->
+                _mediaUploadProgress.value = p
             }
-            pagesRes.onSuccess { pageUrls ->
-                val publish = cloudV2Repo.publishPagedPdf(
+            if (upRes.isSuccess) {
+                val fileId = upRes.getOrThrow().id
+                val publish = cloudV4Repo.publishDrivePdf(
                     pdfId = pdf.id,
                     title = title,
                     description = description,
                     previewText = previewText,
                     priceKgs = priceKgs,
                     freePreviewPages = freePreviewPages,
-                    pageUrls = pageUrls,
+                    driveFileId = fileId,
+                    driveOwnerEmail = userEmail,
+                    pageCount = pdf.pageCount.coerceAtLeast(1),
                     fileSizeBytes = localPdfFile.length(),
                     coverThumbBase64 = coverThumb,
-                    coverImageUrl = coverUrl,
                     language = language,
                     isAdultContent = isAdult,
-                    uploadedByName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+                    uploadedByName = authorName
                 )
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
                 _mediaUploadStatusText.value = null
-                if (publish.isSuccess) {
-                    _toastMessage.value = currentExtended().studioPublishedToast
-                } else {
-                    _toastMessage.value = formatUploadError(publish.exceptionOrNull() ?: Exception("Firestore error"))
-                }
-            }.onFailure { err ->
+                _toastMessage.value = if (publish.isSuccess) currentExtended().studioPublishedToast
+                else formatUploadError(publish.exceptionOrNull() ?: Exception("Firestore error"))
+            } else {
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
                 _mediaUploadStatusText.value = null
-                _toastMessage.value = formatUploadError(err)
+                _toastMessage.value = formatUploadError(upRes.exceptionOrNull() ?: Exception("Drive upload error"))
             }
         }
     }
@@ -2017,114 +2025,57 @@ class AppViewModel(
                 return@launch
             }
 
-            var coverUrl = ""
             var coverThumb = ""
             if (coverImageUri != null) {
                 coverThumb = cloudinaryRepo.createTinyImageThumbBase64(coverImageUri)
-                val imgFile = cloudinaryRepo.createCompressedImageFile(coverImageUri).getOrNull()
-                if (imgFile != null) {
-                    coverUrl = cloudinaryRepo.uploadRawFile(imgFile, "image/jpeg", "mashyguu_images").getOrNull()?.secureUrl.orEmpty()
-                    imgFile.delete()
-                }
             }
 
             val videoSize = tempVideo.length()
             val videoId = "vid_${UUID.randomUUID().toString().replace("-", "").take(12)}"
             val authorName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
             val driveToken = _driveAccessToken.value
-            val myDriveFolder = uiState.value.driveConnections
-                .find { it.email.equals(userEmail, ignoreCase = true) }?.folderId
 
-            val publishResult: Result<Unit> = if (!driveToken.isNullOrBlank()) {
-                val upRes = driveRepo.uploadFileResumable(
-                    accessToken = driveToken,
-                    file = tempVideo,
-                    mimeType = mime,
-                    displayName = "${title.ifBlank { "video" }}.$ext",
-                    folderId = myDriveFolder
-                ) { p ->
-                    _mediaUploadProgress.value = p
-                }
+            if (driveToken.isNullOrBlank()) {
                 tempVideo.delete()
-                upRes.fold(
-                    onSuccess = { drvFile ->
-                        cloudV4Repo.publishDriveVideo(
-                            videoId = videoId,
-                            title = title,
-                            description = description,
-                            previewText = previewText,
-                            priceKgs = priceKgs,
-                            driveFileId = drvFile.id,
-                            driveOwnerEmail = userEmail,
-                            fileSizeBytes = videoSize,
-                            durationSec = 0,
-                            coverThumbBase64 = coverThumb,
-                            language = language,
-                            isAdultContent = isAdult,
-                            videoFormat = safeFormat,
-                            uploadedByName = authorName
-                        )
-                    },
-                    onFailure = { Result.failure(it) }
-                )
-            } else if (videoSize > 7L * 1024L * 1024L) {
-                val chunkRes = cloudinaryRepo.uploadChunkedFile(tempVideo, uniquePrefix = videoId) { cur, total ->
-                    _mediaUploadProgress.value = cur.toFloat() / total.coerceAtLeast(1).toFloat()
-                    _mediaUploadStatusText.value = currentV2().videoUploadingChunks(cur, total)
-                }
-                tempVideo.delete()
-                chunkRes.fold(
-                    onSuccess = { chunkUrls ->
-                        cloudV2Repo.publishChunkedVideo(
-                            videoId = videoId,
-                            title = title,
-                            description = description,
-                            previewText = previewText,
-                            priceKgs = priceKgs,
-                            singleVideoUrl = "",
-                            singlePublicId = "",
-                            chunkUrls = chunkUrls,
-                            fileSizeBytes = videoSize,
-                            durationSec = 0,
-                            coverImageUrl = coverUrl,
-                            coverThumbBase64 = coverThumb,
-                            language = language,
-                            isAdultContent = isAdult,
-                            uploadedByName = authorName,
-                            videoFormat = safeFormat
-                        )
-                    },
-                    onFailure = { Result.failure(it) }
-                )
-            } else {
-                val upRes = cloudinaryRepo.uploadRawFile(tempVideo, mime, "mashyguu_videos") { p ->
-                    _mediaUploadProgress.value = p
-                }
-                tempVideo.delete()
-                upRes.fold(
-                    onSuccess = { res ->
-                        cloudV2Repo.publishChunkedVideo(
-                            videoId = videoId,
-                            title = title,
-                            description = description,
-                            previewText = previewText,
-                            priceKgs = priceKgs,
-                            singleVideoUrl = res.secureUrl,
-                            singlePublicId = res.publicId,
-                            chunkUrls = emptyList(),
-                            fileSizeBytes = res.bytes,
-                            durationSec = 0,
-                            coverImageUrl = coverUrl,
-                            coverThumbBase64 = coverThumb,
-                            language = language,
-                            isAdultContent = isAdult,
-                            uploadedByName = authorName,
-                            videoFormat = safeFormat
-                        )
-                    },
-                    onFailure = { Result.failure(it) }
-                )
+                _isUploadingMedia.value = false
+                _mediaUploadProgress.value = null
+                _mediaUploadStatusText.value = null
+                _toastMessage.value = "Биринчи Google Дискти туташтырыңыз."
+                return@launch
             }
+
+            val upRes = driveRepo.uploadWithFolderRecovery(
+                accessToken = driveToken,
+                file = tempVideo,
+                mimeType = mime,
+                displayName = "${title.ifBlank { "video" }}.$ext",
+                savedFolderId = resolvedDriveFolderId(),
+                onFolderRecovered = { folder -> saveDriveConnection(folder.id, folder.name) }
+            ) { p ->
+                _mediaUploadProgress.value = p
+            }
+            tempVideo.delete()
+            val publishResult: Result<Unit> = upRes.fold(
+                onSuccess = { drvFile ->
+                    cloudV4Repo.publishDriveVideo(
+                        videoId = videoId,
+                        title = title,
+                        description = description,
+                        previewText = previewText,
+                        priceKgs = priceKgs,
+                        driveFileId = drvFile.id,
+                        driveOwnerEmail = userEmail,
+                        fileSizeBytes = videoSize,
+                        durationSec = 0,
+                        coverThumbBase64 = coverThumb,
+                        language = language,
+                        isAdultContent = isAdult,
+                        videoFormat = safeFormat,
+                        uploadedByName = authorName
+                    )
+                },
+                onFailure = { Result.failure(it) }
+            )
 
             _isUploadingMedia.value = false
             _mediaUploadProgress.value = null
@@ -2155,13 +2106,6 @@ class AppViewModel(
             var imgThumb = ""
             if (imageUri != null) {
                 imgThumb = cloudinaryRepo.createTinyImageThumbBase64(imageUri, maxWidthPx = 420, quality = 65)
-                if (cloudinaryRepo.isConfigured) {
-                    val compressed = cloudinaryRepo.createCompressedImageFile(imageUri, maxSidePx = 1080, quality = 78).getOrNull()
-                    if (compressed != null) {
-                        imgUrl = cloudinaryRepo.uploadRawFile(compressed, "image/jpeg", "mashyguu_recipes").getOrNull()?.secureUrl.orEmpty()
-                        compressed.delete()
-                    }
-                }
             }
             val res = cloudV2Repo.publishRecipe(
                 title = title,
@@ -2205,13 +2149,6 @@ class AppViewModel(
             var imgThumb = ""
             if (imageUri != null) {
                 imgThumb = cloudinaryRepo.createTinyImageThumbBase64(imageUri, maxWidthPx = 480, quality = 68)
-                if (cloudinaryRepo.isConfigured) {
-                    val compressed = cloudinaryRepo.createCompressedImageFile(imageUri, maxSidePx = 1200, quality = 80).getOrNull()
-                    if (compressed != null) {
-                        imgUrl = cloudinaryRepo.uploadRawFile(compressed, "image/jpeg", "mashyguu_articles").getOrNull()?.secureUrl.orEmpty()
-                        compressed.delete()
-                    }
-                }
             }
             val res = cloudV2Repo.publishArticle(
                 title = title,
@@ -2288,22 +2225,6 @@ class AppViewModel(
             var imageThumb = ""
             if (imageUri != null) {
                 imageThumb = cloudinaryRepo.createTinyImageThumbBase64(imageUri)
-                val imgFile = cloudinaryRepo.createCompressedImageFile(imageUri).getOrNull()
-                if (imgFile != null) {
-                    val uploaded = cloudinaryRepo.uploadRawFile(imgFile, "image/jpeg", "mashyguu_images") { p ->
-                        _mediaUploadProgress.value = p
-                    }
-                    imgFile.delete()
-                    uploaded.onSuccess {
-                        imageUrl = it.secureUrl
-                        imagePublicId = it.publicId
-                    }.onFailure { err ->
-                        _isUploadingMedia.value = false
-                        _mediaUploadProgress.value = null
-                        _toastMessage.value = formatUploadError(err)
-                        return@launch
-                    }
-                }
             }
 
             val courseId = "crs_${UUID.randomUUID().toString().take(12)}"
@@ -2630,20 +2551,33 @@ class AppViewModel(
                 if (tempAudio != null) {
                     finalSize = tempAudio.length()
                     val token = _driveAccessToken.value
-                    val myFolder = uiState.value.driveConnections.find { it.email.equals(userEmail, ignoreCase = true) }?.folderId
                     if (!token.isNullOrBlank()) {
-                        val up = driveRepo.uploadFileResumable(token, tempAudio, mime, "$title.$ext", myFolder) { p ->
+                        val up = driveRepo.uploadWithFolderRecovery(
+                            accessToken = token,
+                            file = tempAudio,
+                            mimeType = mime,
+                            displayName = "${title.ifBlank { "audio" }}.$ext",
+                            savedFolderId = resolvedDriveFolderId(),
+                            onFolderRecovered = { folder -> saveDriveConnection(folder.id, folder.name) }
+                        ) { p ->
                             _mediaUploadProgress.value = p
                         }
                         if (up.isSuccess) {
                             finalDriveId = up.getOrThrow().id
                             finalUrl = GoogleDriveRepository.buildDownloadUrl(finalDriveId)
+                        } else {
+                            tempAudio.delete()
+                            _isUploadingMedia.value = false
+                            _mediaUploadProgress.value = null
+                            _toastMessage.value = formatUploadError(up.exceptionOrNull() ?: Exception("Drive audio error"))
+                            return@launch
                         }
-                    } else if (cloudinaryRepo.isConfigured) {
-                        val up = cloudinaryRepo.uploadRawFile(tempAudio, mime, "mashyguu_audio") { p ->
-                            _mediaUploadProgress.value = p
-                        }
-                        finalUrl = up.getOrNull()?.secureUrl.orEmpty()
+                    } else {
+                        tempAudio.delete()
+                        _isUploadingMedia.value = false
+                        _mediaUploadProgress.value = null
+                        _toastMessage.value = "Биринчи Google Дискти туташтырыңыз."
+                        return@launch
                     }
                     tempAudio.delete()
                 }

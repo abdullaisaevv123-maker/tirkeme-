@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -45,6 +46,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -149,6 +151,7 @@ fun LibraryHubScreen(
     ensureAudioCached: suspend (SharedAudioItem, (Float) -> Unit) -> Result<File> = { _, _ -> Result.failure(IllegalStateException()) },
     onLockedAudioClick: (SharedAudioItem) -> Unit = {},
     onDeleteAudio: (SharedAudioItem) -> Unit = {},
+    onAdminAddClick: (LibrarySubTab) -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val v3 = LocalV3Strings.current
@@ -317,6 +320,23 @@ fun LibraryHubScreen(
                     onDeleteAudio = onDeleteAudio,
                     contentPadding = childPadding
                 )
+            }
+            if (isAdmin) {
+                FloatingActionButton(
+                    onClick = { onAdminAddClick(selectedSubTab) },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = contentPadding.calculateBottomPadding() + 90.dp)
+                        .testTag("library_admin_add_fab")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = v3.tabLibrary
+                    )
+                }
             }
         }
     }
