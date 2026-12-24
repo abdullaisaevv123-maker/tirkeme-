@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
@@ -39,11 +42,12 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -108,6 +112,126 @@ fun HomeScreen(
     val greetingName = uiState.prefs.displayName.ifBlank { userDisplayName.ifBlank { ex.homeDefaultName } }
 
     var activeArticle by remember { mutableStateOf<ArticleItem?>(null) }
+
+    activeArticle?.let { article ->
+        BackHandler { activeArticle = null }
+        val bmp by rememberBase64Bitmap(article.coverThumbBase64)
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = article.title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = { activeArticle = null }) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                        }
+                    }
+                )
+            }
+        ) { pad ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(pad)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .padding(bottom = 110.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                val decoded = bmp
+                if (decoded != null && !decoded.isRecycled) {
+                    val ratio = (decoded.width.toFloat() / decoded.height.coerceAtLeast(1).toFloat()).coerceIn(0.6f, 2.2f)
+                    Image(
+                        bitmap = decoded.asImageBitmap(),
+                        contentDescription = article.title,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(ratio)
+                            .clip(RoundedCornerShape(20.dp))
+                    )
+                }
+                Text(
+                    text = article.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                if (article.subtitle.isNotBlank()) {
+                    Text(
+                        text = article.subtitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Text(
+                    text = article.body,
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp)
+                )
+                if (article.linkedType.isNotBlank() && article.linkedItemId.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val type = article.linkedType
+                                val id = article.linkedItemId
+                                activeArticle = null
+                                onOpenArticleTarget(type, id)
+                            }
+                            .testTag("article_read_more_link")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Дагы да кененирээк ушул жакта",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Button(
+                                onClick = {
+                                    val type = article.linkedType
+                                    val id = article.linkedItemId
+                                    activeArticle = null
+                                    onOpenArticleTarget(type, id)
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                            ) {
+                                Text(
+                                    text = article.linkedItemTitle.takeIf { it.isNotBlank() }
+                                        ?.let { "${linkedLabel(article.linkedType, v2)}: $it" }
+                                        ?: linkedLabel(article.linkedType, v2),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -395,13 +519,15 @@ fun HomeScreen(
                     Column {
                         val decoded = bmp
                         if (decoded != null && !decoded.isRecycled) {
+                            val ratio = (decoded.width.toFloat() / decoded.height.coerceAtLeast(1).toFloat()).coerceIn(0.85f, 2.2f)
                             Image(
                                 bitmap = decoded.asImageBitmap(),
                                 contentDescription = article.title,
-                                contentScale = ContentScale.Crop,
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(175.dp)
+                                    .aspectRatio(ratio)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
                             )
                         }
                         Column(
@@ -465,81 +591,6 @@ fun HomeScreen(
         }
     }
 
-    activeArticle?.let { article ->
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val bmp by rememberBase64Bitmap(article.coverThumbBase64)
-        ModalBottomSheet(
-            onDismissRequest = { activeArticle = null },
-            sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                val decoded = bmp
-                if (decoded != null && !decoded.isRecycled) {
-                    Image(
-                        bitmap = decoded.asImageBitmap(),
-                        contentDescription = article.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(210.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                    )
-                }
-                Text(
-                    text = article.title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                if (article.subtitle.isNotBlank()) {
-                    Text(
-                        text = article.subtitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Text(
-                    text = article.body,
-                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp)
-                )
-                if (article.linkedType.isNotBlank() && article.linkedItemId.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Button(
-                        onClick = {
-                            val type = article.linkedType
-                            val id = article.linkedItemId
-                            activeArticle = null
-                            onOpenArticleTarget(type, id)
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                    ) {
-                        Text(
-                            text = article.linkedItemTitle.takeIf { it.isNotBlank() }
-                                ?.let { "${linkedLabel(article.linkedType, v2)}: $it" }
-                                ?: linkedLabel(article.linkedType, v2),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-        }
-    }
 }
 
 private fun linkedLabel(type: String, v2: com.example.data.V2Strings): String = when (type) {
@@ -547,6 +598,8 @@ private fun linkedLabel(type: String, v2: com.example.data.V2Strings): String = 
     "VIDEO" -> v2.articleOpenLinkedVideo
     "COURSE" -> v2.articleOpenLinkedCourse
     "RECIPE" -> v2.articleOpenLinkedRecipe
+    "AUDIO" -> "Аудио"
+    "EXERCISE" -> "Көнүгүү"
     else -> ""
 }
 

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.RestaurantMenu
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -79,6 +80,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.data.CourseModuleItem
+import com.example.data.ExerciseLogItem
+import com.example.data.ExerciseScheduleMode
+import com.example.data.ExerciseTimerItem
 import com.example.data.LibrarySubTab
 import com.example.data.LocalAppStrings
 import com.example.data.LocalV3Strings
@@ -90,9 +95,11 @@ import com.example.data.SharedAudioItem
 import com.example.data.SharedCourseItem
 import com.example.data.SharedPdfItem
 import com.example.data.SharedVideoItem
+import com.example.data.TimerStepSpec
 import com.example.data.UploadContentType
 import com.example.data.VideoCommentItem
 import com.example.ui.MainUiState
+import com.example.ui.components.AdminExerciseTimerDialog
 import com.example.ui.components.PillBadge
 import com.example.ui.components.VideoCommentsSheet
 import java.io.File
@@ -151,12 +158,29 @@ fun LibraryHubScreen(
     ensureAudioCached: suspend (SharedAudioItem, (Float) -> Unit) -> Result<File> = { _, _ -> Result.failure(IllegalStateException()) },
     onLockedAudioClick: (SharedAudioItem) -> Unit = {},
     onDeleteAudio: (SharedAudioItem) -> Unit = {},
+    exercises: List<ExerciseTimerItem> = emptyList(),
+    exerciseLogs: List<ExerciseLogItem> = emptyList(),
+    initialSelectedExercise: ExerciseTimerItem? = null,
+    onClearInitialExercise: () -> Unit = {},
+    onLockedExerciseClick: (ExerciseTimerItem) -> Unit = {},
+    onSaveExercise: (String?, String, String, Int, ExerciseScheduleMode, List<TimerStepSpec>, Uri?, Boolean, com.example.data.AppLanguage, Boolean) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onDeleteExercise: (ExerciseTimerItem) -> Unit = {},
+    onLogExerciseCompleted: (ExerciseTimerItem, Int, Int) -> Unit = { _, _, _ -> },
+    onDeleteExerciseLog: (ExerciseLogItem) -> Unit = {},
+    activeCourseModules: List<CourseModuleItem> = emptyList(),
+    onObserveCourseModules: (String?) -> Unit = {},
+    onOpenModuleTarget: (String, String) -> Unit = { _, _ -> },
+    onAddCourseModule: (String, String, String, String, String, String, Uri?) -> Unit = { _, _, _, _, _, _, _ -> },
+    onReorderCourseModules: (String, List<CourseModuleItem>) -> Unit = { _, _ -> },
+    onDeleteCourseModule: (String, String) -> Unit = { _, _ -> },
     onAdminAddClick: (LibrarySubTab) -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val v3 = LocalV3Strings.current
     val v4 = LocalV4Strings.current
     var playingVideo by remember(initialSelectedLongVideo) { mutableStateOf(initialSelectedLongVideo) }
+    var showExerciseEditor by remember { mutableStateOf(false) }
+    var editingExercise by remember { mutableStateOf<ExerciseTimerItem?>(null) }
 
     if (playingVideo != null) {
         val video = playingVideo!!
@@ -241,15 +265,26 @@ fun LibraryHubScreen(
                     modifier = Modifier.weight(1f)
                 )
             }
-            LibraryCategoryTile(
-                label = v4.libSubAudio,
-                count = audios.size,
-                icon = Icons.Outlined.Headphones,
-                selected = selectedSubTab == LibrarySubTab.AUDIO,
-                onClick = { onSelectSubTab(LibrarySubTab.AUDIO) },
-                testTag = "lib_subtab_audio",
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                LibraryCategoryTile(
+                    label = v4.libSubAudio,
+                    count = audios.size,
+                    icon = Icons.Outlined.Headphones,
+                    selected = selectedSubTab == LibrarySubTab.AUDIO,
+                    onClick = { onSelectSubTab(LibrarySubTab.AUDIO) },
+                    testTag = "lib_subtab_audio",
+                    modifier = Modifier.weight(1f)
+                )
+                LibraryCategoryTile(
+                    label = "Көнүгүү",
+                    count = exercises.size,
+                    icon = Icons.Outlined.Timer,
+                    selected = selectedSubTab == LibrarySubTab.EXERCISES,
+                    onClick = { onSelectSubTab(LibrarySubTab.EXERCISES) },
+                    testTag = "lib_subtab_exercises",
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
 
         val childPadding = PaddingValues(
@@ -284,6 +319,17 @@ fun LibraryHubScreen(
                     onAddMeasurement = onAddMeasurement,
                     onDeleteMeasurement = onDeleteMeasurement,
                     onDeleteCourse = onDeleteCourse,
+                    allPdfs = visibleSharedPdfs,
+                    allVideos = longVideos,
+                    allAudios = audios,
+                    allRecipes = recipes,
+                    allExercises = exercises,
+                    activeCourseModules = activeCourseModules,
+                    onObserveCourseModules = onObserveCourseModules,
+                    onOpenModuleTarget = onOpenModuleTarget,
+                    onAddCourseModule = onAddCourseModule,
+                    onReorderCourseModules = onReorderCourseModules,
+                    onDeleteCourseModule = onDeleteCourseModule,
                     contentPadding = childPadding,
                     showHeader = false
                 )
@@ -320,10 +366,37 @@ fun LibraryHubScreen(
                     onDeleteAudio = onDeleteAudio,
                     contentPadding = childPadding
                 )
+                LibrarySubTab.EXERCISES -> ExerciseTimerHubContent(
+                    language = uiState.prefs.language,
+                    exercises = exercises,
+                    logs = exerciseLogs,
+                    isAdmin = isAdmin,
+                    purchasedIds = purchasedIds,
+                    soundEnabledDefault = uiState.prefs.soundEnabled,
+                    vibrationEnabledDefault = uiState.prefs.vibrationEnabled,
+                    initialSelectedExercise = initialSelectedExercise,
+                    onClearInitialExercise = onClearInitialExercise,
+                    onLockedExerciseClick = onLockedExerciseClick,
+                    onEditExercise = { item ->
+                        editingExercise = item
+                        showExerciseEditor = true
+                    },
+                    onDeleteExercise = onDeleteExercise,
+                    onLogCompleted = onLogExerciseCompleted,
+                    onDeleteLog = onDeleteExerciseLog,
+                    contentPadding = childPadding
+                )
             }
             if (isAdmin) {
                 FloatingActionButton(
-                    onClick = { onAdminAddClick(selectedSubTab) },
+                    onClick = {
+                        if (selectedSubTab == LibrarySubTab.EXERCISES) {
+                            editingExercise = null
+                            showExerciseEditor = true
+                        } else {
+                            onAdminAddClick(selectedSubTab)
+                        }
+                    },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     shape = CircleShape,
@@ -339,6 +412,22 @@ fun LibraryHubScreen(
                 }
             }
         }
+    }
+
+    if (showExerciseEditor) {
+        AdminExerciseTimerDialog(
+            initialExercise = editingExercise,
+            defaultLanguage = uiState.prefs.language,
+            onSave = { exId, title, desc, price, mode, steps, imgUri, isPerm, lang, adult ->
+                onSaveExercise(exId, title, desc, price, mode, steps, imgUri, isPerm, lang, adult)
+                showExerciseEditor = false
+                editingExercise = null
+            },
+            onDismiss = {
+                showExerciseEditor = false
+                editingExercise = null
+            }
+        )
     }
 }
 

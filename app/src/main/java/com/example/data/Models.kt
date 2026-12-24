@@ -7,6 +7,7 @@ import com.example.ui.theme.ThemeMode
  * and custom exercises/courses. Enforced server-side in firestore.rules via verified email.
  */
 const val ADMIN_EMAIL = "abdullaisaevv123@gmail.com"
+val BUILT_IN_CO_ADMIN_EMAILS = setOf("kitepsatuu@gmail.com")
 
 enum class AppLanguage(val code: String, val nativeLabel: String, val shortCode: String) {
     KY("KY", "Кыргызча", "KY"),
@@ -19,9 +20,8 @@ enum class AppLanguage(val code: String, val nativeLabel: String, val shortCode:
  * 1. HOME (Башкы)
  * 2. BOOK (Китеп)
  * 3. VIDEO (Видео — Shorts feed)
- * 4. TRAINING (Тренинг — Exercises + Courses + Schedule + Journal + Timer)
+ * 4. CHAT (Чат)
  * 5. PROFILE (Профиль)
- * 6. ADMIN (Админ — Content upload, receipts, requisites, support chat, Cloudinary)
  */
 enum class AppTab(val label: String) {
     HOME("Башкы"),
@@ -37,7 +37,8 @@ enum class LibrarySubTab {
     TRAINING,
     RECIPES,
     VIDEOS,
-    AUDIO
+    AUDIO,
+    EXERCISES
 }
 
 enum class VideoFormat(val wireValue: String) {
@@ -56,7 +57,8 @@ enum class UploadContentType {
     COURSE,
     RECIPE,
     ARTICLE,
-    AUDIO
+    AUDIO,
+    EXERCISE
 }
 
 enum class PurchasedFilter {
@@ -64,7 +66,8 @@ enum class PurchasedFilter {
     VIDEO,
     TRAINING,
     RECIPE,
-    AUDIO
+    AUDIO,
+    EXERCISE
 }
 
 enum class GuideTopicId {
@@ -245,13 +248,73 @@ data class ArticleItem(
     val body: String = "",
     val coverImageUrl: String = "",
     val coverThumbBase64: String = "",
-    val linkedType: String = "", // "", "PDF", "VIDEO", "COURSE", "RECIPE"
+    val linkedType: String = "", // "", "PDF", "VIDEO", "COURSE", "RECIPE", "AUDIO", "EXERCISE"
     val linkedItemId: String = "",
     val linkedItemTitle: String = "",
     val language: String = "ALL", // "ALL", "KY", "RU", "UZ"
     val isPinned: Boolean = false,
     val authorUid: String = "",
     val authorName: String = "",
+    val createdAtMillis: Long = 0L
+)
+
+enum class ExerciseScheduleMode(val wireValue: String) {
+    DAILY("DAILY"),
+    PROGRESSIVE_REST("PROGRESSIVE_1_2_THEN_1_1");
+
+    companion object {
+        fun fromWire(raw: String?): ExerciseScheduleMode =
+            if (raw.equals(PROGRESSIVE_REST.wireValue, ignoreCase = true)) PROGRESSIVE_REST else DAILY
+    }
+}
+
+data class TimerStepSpec(
+    val name: String = "",
+    val durationSec: Int = 60,
+    val note: String = ""
+)
+
+data class ExerciseTimerItem(
+    val id: String = "",
+    val title: String = "",
+    val description: String = "",
+    val priceKgs: Int = 0,
+    val scheduleMode: ExerciseScheduleMode = ExerciseScheduleMode.DAILY,
+    val steps: List<TimerStepSpec> = emptyList(),
+    val coverThumbBase64: String = "",
+    val isPermanent: Boolean = false,
+    val language: AppLanguage = AppLanguage.KY,
+    val isAdultContent: Boolean = false,
+    val sortOrder: Int = 0,
+    val uploadedByUid: String = "",
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
+) {
+    val totalDurationSec: Int
+        get() = steps.sumOf { it.durationSec.coerceAtLeast(0) }
+}
+
+data class ExerciseLogItem(
+    val id: String = "",
+    val userId: String = "",
+    val exerciseId: String = "",
+    val exerciseTitle: String = "",
+    val dateKey: String = "", // YYYY-MM-DD
+    val durationSec: Int = 0,
+    val stepsCompleted: Int = 0,
+    val completedAtMillis: Long = 0L
+)
+
+data class CourseModuleItem(
+    val id: String = "",
+    val courseId: String = "",
+    val title: String = "",
+    val description: String = "",
+    val itemType: String = "ARTICLE", // "ARTICLE", "PDF", "VIDEO", "AUDIO", "RECIPE", "EXERCISE"
+    val linkedItemId: String = "",
+    val bodyText: String = "",
+    val imageThumbBase64: String = "",
+    val sortOrder: Int = 0,
     val createdAtMillis: Long = 0L
 )
 

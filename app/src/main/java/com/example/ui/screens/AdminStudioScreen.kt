@@ -191,6 +191,7 @@ fun AdminStudioScreen(
     allPdfs: List<SharedPdfItem>,
     allVideos: List<SharedVideoItem>,
     allAudios: List<SharedAudioItem> = emptyList(),
+    allExercises: List<com.example.data.ExerciseTimerItem> = emptyList(),
     allCourses: List<SharedCourseItem>,
     allRecipes: List<RecipeItem>,
     allArticles: List<ArticleItem>,
@@ -577,6 +578,8 @@ fun AdminStudioScreen(
                     allVideos = allVideos,
                     allCourses = allCourses,
                     allRecipes = allRecipes,
+                    allAudios = allAudios,
+                    allExercises = allExercises,
                     isPublishing = isUploading,
                     onPublishArticle = onPublishArticle,
                     onDeleteArticle = onDeleteArticle

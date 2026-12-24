@@ -965,6 +965,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                 UploadContentType.COURSE -> "sharedCourses"
                 UploadContentType.RECIPE -> "recipes"
                 UploadContentType.AUDIO -> "sharedAudios"
+                UploadContentType.EXERCISE -> "exerciseTimers"
                 UploadContentType.ARTICLE -> throw IllegalArgumentException("Articles are free")
             }
             val itemRef = db.collection(collectionName).document(target.itemId)

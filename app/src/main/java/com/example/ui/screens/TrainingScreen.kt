@@ -61,12 +61,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.net.Uri
+import com.example.data.CourseModuleItem
+import com.example.data.ExerciseTimerItem
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
 import com.example.data.LocalV2Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.PurchaseItem
+import com.example.data.RecipeItem
+import com.example.data.SharedAudioItem
 import com.example.data.SharedCourseItem
+import com.example.data.SharedPdfItem
+import com.example.data.SharedVideoItem
 import com.example.data.UploadContentType
 import com.example.ui.MainUiState
 import com.example.ui.components.PillBadge
@@ -93,6 +100,17 @@ fun TrainingScreen(
     onAddMeasurement: (lengthCm: Float, girthCm: Float, note: String) -> Unit,
     onDeleteMeasurement: (String) -> Unit,
     onDeleteCourse: (SharedCourseItem) -> Unit,
+    allPdfs: List<SharedPdfItem> = emptyList(),
+    allVideos: List<SharedVideoItem> = emptyList(),
+    allAudios: List<SharedAudioItem> = emptyList(),
+    allRecipes: List<RecipeItem> = emptyList(),
+    allExercises: List<ExerciseTimerItem> = emptyList(),
+    activeCourseModules: List<CourseModuleItem> = emptyList(),
+    onObserveCourseModules: (String?) -> Unit = {},
+    onOpenModuleTarget: (itemType: String, linkedItemId: String) -> Unit = { _, _ -> },
+    onAddCourseModule: (String, String, String, String, String, String, Uri?) -> Unit = { _, _, _, _, _, _, _ -> },
+    onReorderCourseModules: (String, List<CourseModuleItem>) -> Unit = { _, _ -> },
+    onDeleteCourseModule: (String, String) -> Unit = { _, _ -> },
     contentPadding: PaddingValues,
     showHeader: Boolean = true
 ) {
@@ -105,6 +123,34 @@ fun TrainingScreen(
     var programSubTab by remember { mutableIntStateOf(0) } // 0 = Steps/Timer, 1 = 5-week plan & journal
     var detailCourse by remember(initialSelectedCourse) { mutableStateOf(initialSelectedCourse) }
     var pendingDelete by remember { mutableStateOf<SharedCourseItem?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(detailCourse?.id) {
+        onObserveCourseModules(detailCourse?.id)
+    }
+
+    if (detailCourse != null) {
+        val course = detailCourse!!
+        TrainingCourseDetailScreen(
+            course = course,
+            modules = activeCourseModules,
+            isAdmin = isAdmin,
+            allPdfs = allPdfs,
+            allVideos = allVideos,
+            allAudios = allAudios,
+            allRecipes = allRecipes,
+            allExercises = allExercises,
+            onOpenModuleTarget = onOpenModuleTarget,
+            onAddModule = onAddCourseModule,
+            onReorderModules = onReorderCourseModules,
+            onDeleteModule = onDeleteCourseModule,
+            onBack = {
+                detailCourse = null
+                onObserveCourseModules(null)
+                onClearInitialCourse()
+            }
+        )
+        return
+    }
 
     if (isMainProgramOpen) {
         BackHandler { isMainProgramOpen = false }
@@ -347,27 +393,6 @@ fun TrainingScreen(
                         }
                     }
                 }
-            }
-        }
-    }
-
-    detailCourse?.let { course ->
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = {
-                detailCourse = null
-                onClearInitialCourse()
-            },
-            sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(course.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
-                if (course.summary.isNotBlank()) Text(course.summary, style = MaterialTheme.typography.bodyLarge)
-                if (course.instructions.isNotBlank()) Text(course.instructions, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

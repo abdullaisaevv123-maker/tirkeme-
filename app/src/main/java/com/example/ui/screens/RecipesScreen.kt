@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Lock
@@ -35,11 +38,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +85,74 @@ fun RecipesScreen(
     val w = LocalWalletStrings.current
     var activeRecipe by remember(initialSelectedRecipe) { mutableStateOf(initialSelectedRecipe) }
     var pendingDelete by remember { mutableStateOf<RecipeItem?>(null) }
+
+    activeRecipe?.let { recipe ->
+        BackHandler {
+            activeRecipe = null
+            onClearInitialRecipe()
+        }
+        val thumb by rememberBase64Bitmap(recipe.imageThumbBase64)
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(recipe.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.ExtraBold) },
+                    navigationIcon = {
+                        IconButton(onClick = {
+                            activeRecipe = null
+                            onClearInitialRecipe()
+                        }) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.back)
+                        }
+                    }
+                )
+            }
+        ) { pad ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(pad)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .padding(bottom = 110.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val bmp = thumb
+                if (bmp != null && !bmp.isRecycled) {
+                    val ratio = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.6f, 2.2f)
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = recipe.title,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(ratio)
+                            .clip(RoundedCornerShape(20.dp))
+                    )
+                }
+                Text(recipe.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+                PillBadge(
+                    text = v2.recipesMinutesLabel(recipe.prepMinutes),
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                if (recipe.summary.isNotBlank()) {
+                    Text(recipe.summary, style = MaterialTheme.typography.bodyLarge)
+                }
+                if (recipe.ingredients.isNotBlank()) {
+                    HorizontalDivider()
+                    Text(v2.recipesIngredientsLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Text(recipe.ingredients, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (recipe.instructions.isNotBlank()) {
+                    HorizontalDivider()
+                    Text(v2.recipesInstructionsLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Text(recipe.instructions, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -259,74 +330,6 @@ fun RecipesScreen(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    activeRecipe?.let { recipe ->
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val thumb by rememberBase64Bitmap(recipe.imageThumbBase64)
-        ModalBottomSheet(
-            onDismissRequest = {
-                activeRecipe = null
-                onClearInitialRecipe()
-            },
-            sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                val bmp = thumb
-                if (bmp != null && !bmp.isRecycled) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = recipe.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(210.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                    )
-                }
-                Text(
-                    text = recipe.title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                PillBadge(
-                    text = v2.recipesMinutesLabel(recipe.prepMinutes),
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-                if (recipe.summary.isNotBlank()) {
-                    Text(recipe.summary, style = MaterialTheme.typography.bodyLarge)
-                }
-                if (recipe.ingredients.isNotBlank()) {
-                    HorizontalDivider()
-                    Text(
-                        v2.recipesIngredientsLabel,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(recipe.ingredients, style = MaterialTheme.typography.bodyMedium)
-                }
-                if (recipe.instructions.isNotBlank()) {
-                    HorizontalDivider()
-                    Text(
-                        v2.recipesInstructionsLabel,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(recipe.instructions, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }

@@ -76,6 +76,8 @@ fun AdminArticlesSection(
     allVideos: List<SharedVideoItem>,
     allCourses: List<SharedCourseItem>,
     allRecipes: List<RecipeItem>,
+    allAudios: List<com.example.data.SharedAudioItem> = emptyList(),
+    allExercises: List<com.example.data.ExerciseTimerItem> = emptyList(),
     isPublishing: Boolean,
     onPublishArticle: (
         title: String,
@@ -156,7 +158,15 @@ fun AdminArticlesSection(
                     // Link to existing Book / Video / Course / Recipe
                     Text(v2.adminLinkContentLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val types = listOf("" to v2.adminLinkNone, "PDF" to "PDF", "VIDEO" to "Видео", "COURSE" to "Курс", "RECIPE" to "Рецепт")
+                        val types = listOf(
+                            "" to v2.adminLinkNone,
+                            "PDF" to "PDF",
+                            "VIDEO" to "Видео",
+                            "AUDIO" to "Аудио",
+                            "COURSE" to "Курс",
+                            "RECIPE" to "Рецепт",
+                            "EXERCISE" to "Көнүгүү"
+                        )
                         items(types) { (code, lbl) ->
                             FilterChip(
                                 selected = linkedType == code,
@@ -172,8 +182,10 @@ fun AdminArticlesSection(
                     val linkCandidates: List<Pair<String, String>> = when (linkedType) {
                         "PDF" -> allPdfs.map { it.id to it.title }
                         "VIDEO" -> allVideos.map { it.id to it.title }
+                        "AUDIO" -> allAudios.map { it.id to it.title }
                         "COURSE" -> allCourses.map { it.id to it.title }
                         "RECIPE" -> allRecipes.map { it.id to it.title }
+                        "EXERCISE" -> allExercises.map { it.id to it.title }
                         else -> emptyList()
                     }
                     if (linkCandidates.isNotEmpty()) {

@@ -72,6 +72,10 @@ fun MashyguuApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val timerState by viewModel.timerState.collectAsStateWithLifecycle()
     val adminInitialVideoFormat by viewModel.adminStudioInitialVideoFormat.collectAsStateWithLifecycle()
+    val allExerciseTimers by viewModel.exerciseTimers.collectAsStateWithLifecycle()
+    val myExerciseLogs by viewModel.exerciseLogs.collectAsStateWithLifecycle()
+    val activeCourseModules by viewModel.activeCourseModules.collectAsStateWithLifecycle()
+    val pendingExerciseTimer by viewModel.pendingExerciseTimer.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val v2 = LocalV2Strings.current
     val context = LocalContext.current
@@ -178,6 +182,9 @@ fun MashyguuApp(
     }
     val visibleAudios = remember(uiState.sharedAudios, lang, isAdult) {
         uiState.sharedAudios.filter { it.language == lang && (isAdult || !it.isAdultContent) }
+    }
+    val visibleExercises = remember(allExerciseTimers, lang, isAdult) {
+        allExerciseTimers.filter { it.language == lang && (isAdult || !it.isAdultContent) }
     }
 
     val localizedChapters = remember(lang, uiState.chapters) {
@@ -377,6 +384,7 @@ fun MashyguuApp(
                     allPdfs = uiState.sharedPdfs,
                     allVideos = uiState.sharedVideos,
                     allAudios = uiState.sharedAudios,
+                    allExercises = allExerciseTimers,
                     allCourses = uiState.sharedCourses,
                     allRecipes = uiState.recipes,
                     allArticles = uiState.articles,
@@ -517,6 +525,25 @@ fun MashyguuApp(
                                 ensureAudioCached = { a, p -> viewModel.ensureAudioCached(a, p) },
                                 onLockedAudioClick = { viewModel.openPaywallForAudio(it) },
                                 onDeleteAudio = { viewModel.deleteSharedAudio(it) },
+                                exercises = visibleExercises,
+                                exerciseLogs = myExerciseLogs,
+                                initialSelectedExercise = pendingExerciseTimer,
+                                onClearInitialExercise = { viewModel.clearPendingExerciseTimer() },
+                                onLockedExerciseClick = { viewModel.openPaywallForExercise(it) },
+                                onSaveExercise = { id, t, d, p, m, st, uri, perm, l, ad ->
+                                    viewModel.saveExerciseTimer(id, t, d, p, m, st, uri, perm, l, ad)
+                                },
+                                onDeleteExercise = { viewModel.deleteExerciseTimer(it) },
+                                onLogExerciseCompleted = { ex, dur, cnt -> viewModel.logExerciseCompletion(ex, dur, cnt) },
+                                onDeleteExerciseLog = { viewModel.deleteExerciseLog(it) },
+                                activeCourseModules = activeCourseModules,
+                                onObserveCourseModules = { viewModel.observeCourseModules(it) },
+                                onOpenModuleTarget = { type, id -> viewModel.openArticleTarget(type, id) },
+                                onAddCourseModule = { cid, t, d, type, lid, body, uri ->
+                                    viewModel.addCourseModule(cid, t, d, type, lid, body, uri)
+                                },
+                                onReorderCourseModules = { cid, ordered -> viewModel.reorderCourseModules(cid, ordered) },
+                                onDeleteCourseModule = { cid, mid -> viewModel.deleteCourseModule(cid, mid) },
                                 onAdminAddClick = { subTab ->
                                     when (subTab) {
                                         LibrarySubTab.BOOKS -> viewModel.openAdminStudio(
@@ -545,6 +572,7 @@ fun MashyguuApp(
                                             initialSection = 10,
                                             fromChatHub = true
                                         )
+                                        LibrarySubTab.EXERCISES -> Unit
                                     }
                                 },
                                 contentPadding = contentPad

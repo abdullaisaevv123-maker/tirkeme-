@@ -14,6 +14,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.ADMIN_EMAIL
+import com.example.data.BUILT_IN_CO_ADMIN_EMAILS
 import com.example.data.AdminRoleItem
 import com.example.data.AppDatabase
 import com.example.data.AppLanguage
@@ -26,11 +27,17 @@ import com.example.data.ChapterSearchResult
 import com.example.data.CloudSyncRepository
 import com.example.data.CloudV2Repository
 import com.example.data.CloudV4Repository
+import com.example.data.CloudV5Repository
 import com.example.data.CloudinaryConfigurationException
 import com.example.data.CloudinaryPdfRepository
 import com.example.data.CloudinarySettings
+import com.example.data.CourseModuleItem
 import com.example.data.DriveConnectionItem
 import com.example.data.DriveFileSummary
+import com.example.data.ExerciseLogItem
+import com.example.data.ExerciseScheduleHelper
+import com.example.data.ExerciseScheduleMode
+import com.example.data.ExerciseTimerItem
 import com.example.data.GoogleDriveRepository
 import com.example.data.GuideTopicId
 import com.example.data.LibrarySubTab
@@ -58,6 +65,7 @@ import com.example.data.SharedVideoItem
 import com.example.data.SupportMessageItem
 import com.example.data.SupportThreadItem
 import com.example.data.TimerState
+import com.example.data.TimerStepSpec
 import com.example.data.TopUpBank
 import com.example.data.TopUpRequestItem
 import com.example.data.TopUpStatus
@@ -195,13 +203,36 @@ class AppViewModel(
 ) : ViewModel() {
 
     private val isOwnerAdmin: Boolean = userEmail.equals(ADMIN_EMAIL, ignoreCase = true)
+    private val isBuiltInCoAdmin: Boolean = userEmail.trim().lowercase() in BUILT_IN_CO_ADMIN_EMAILS
     private val cloudV4Repo = CloudV4Repository()
+    private val cloudV5Repo = CloudV5Repository()
     private val driveRepo = GoogleDriveRepository(app)
-    private val _isCoAdmin = MutableStateFlow(false)
+    private val _isCoAdmin = MutableStateFlow(isBuiltInCoAdmin)
     private val isAdmin: Boolean
         get() = isOwnerAdmin || _isCoAdmin.value
     private val _isEffectiveAdminFlow = _isCoAdmin.map { co -> isOwnerAdmin || co }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, isOwnerAdmin)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, isOwnerAdmin || isBuiltInCoAdmin)
+
+    private val _activeCourseIdForModules = MutableStateFlow<String?>(null)
+    private val _pendingExerciseTimer = MutableStateFlow<ExerciseTimerItem?>(null)
+    val pendingExerciseTimer: StateFlow<ExerciseTimerItem?> = _pendingExerciseTimer.asStateFlow()
+
+    val exerciseTimers: StateFlow<List<ExerciseTimerItem>> = cloudV5Repo.observeExerciseTimers()
+        .catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val exerciseLogs: StateFlow<List<ExerciseLogItem>> = cloudV5Repo.observeMyExerciseLogs()
+        .catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeCourseModules: StateFlow<List<CourseModuleItem>> = _activeCourseIdForModules
+        .flatMapLatest { cid ->
+            if (cid.isNullOrBlank()) flowOf(emptyList())
+            else cloudV5Repo.observeCourseModules(cid)
+                .catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _chapters = MutableStateFlow<List<BookChapter>>(emptyList())
     private val _isLoadingBook = MutableStateFlow(true)
@@ -1511,6 +1542,154 @@ class AppViewModel(
                     _activeTab.value = AppTab.LIBRARY
                 }
             }
+            "AUDIO" -> {
+                _librarySubTab.value = LibrarySubTab.AUDIO
+                _activeTab.value = AppTab.LIBRARY
+            }
+            "EXERCISE" -> {
+                val exItem = exerciseTimers.value.find { it.id == linkedItemId }
+                if (exItem != null) {
+                    val unlocked = isAdmin || exItem.priceKgs == 0 ||
+                        uiState.value.purchasedKeys.contains(PurchaseItem.keyFor(UploadContentType.EXERCISE, exItem.id))
+                    if (unlocked) {
+                        _pendingExerciseTimer.value = exItem
+                        _librarySubTab.value = LibrarySubTab.EXERCISES
+                        _activeTab.value = AppTab.LIBRARY
+                    } else openPaywallForExercise(exItem)
+                } else {
+                    _librarySubTab.value = LibrarySubTab.EXERCISES
+                    _activeTab.value = AppTab.LIBRARY
+                }
+            }
+        }
+    }
+
+    fun openPaywallForExercise(ex: ExerciseTimerItem) {
+        if (!isAdmin && !uiState.value.prefs.isAdult && ex.isAdultContent) {
+            _toastMessage.value = currentExtended().adultBlockedToast
+            return
+        }
+        _paywallTarget.value = PaywallTarget(
+            itemType = UploadContentType.EXERCISE,
+            itemId = ex.id,
+            title = ex.title,
+            previewText = ex.description.take(240),
+            priceKgs = ex.priceKgs,
+            coverThumbBase64 = ex.coverThumbBase64,
+            language = ex.language,
+            isAdultContent = ex.isAdultContent
+        )
+    }
+
+    fun clearPendingExerciseTimer() {
+        _pendingExerciseTimer.value = null
+    }
+
+    fun observeCourseModules(courseId: String?) {
+        _activeCourseIdForModules.value = courseId
+    }
+
+    fun saveExerciseTimer(
+        existingId: String?,
+        title: String,
+        description: String,
+        priceKgs: Int,
+        scheduleMode: ExerciseScheduleMode,
+        steps: List<TimerStepSpec>,
+        imageUri: Uri?,
+        isPermanent: Boolean,
+        language: AppLanguage,
+        isAdult: Boolean
+    ) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            val coverThumb = if (imageUri != null) {
+                cloudinaryRepo.createTinyImageThumbBase64(imageUri, maxWidthPx = 640, quality = 72)
+            } else ""
+            val res = cloudV5Repo.saveExerciseTimer(
+                existingId = existingId,
+                title = title,
+                description = description,
+                priceKgs = priceKgs,
+                scheduleMode = scheduleMode,
+                steps = steps,
+                coverThumbBase64 = coverThumb,
+                isPermanent = isPermanent,
+                language = language,
+                isAdultContent = isAdult,
+                sortOrder = if (isPermanent) 0 else exerciseTimers.value.size
+            )
+            _toastMessage.value = if (res.isSuccess) "Көнүгүү сакталды ✓" else currentExtended().studioUploadFailed
+        }
+    }
+
+    fun deleteExerciseTimer(item: ExerciseTimerItem) {
+        if (!isAdmin || item.isPermanent) return
+        viewModelScope.launch {
+            cloudV5Repo.deleteExerciseTimer(item.id)
+        }
+    }
+
+    fun logExerciseCompletion(item: ExerciseTimerItem, durationSec: Int, stepsCompleted: Int) {
+        viewModelScope.launch {
+            val today = ExerciseScheduleHelper.todayDateKey()
+            cloudV5Repo.logExerciseCompletion(
+                exerciseId = item.id,
+                exerciseTitle = item.title,
+                dateKey = today,
+                durationSec = durationSec,
+                stepsCompleted = stepsCompleted
+            )
+        }
+    }
+
+    fun deleteExerciseLog(log: ExerciseLogItem) {
+        viewModelScope.launch {
+            cloudV5Repo.deleteExerciseLog(log.id)
+        }
+    }
+
+    fun addCourseModule(
+        courseId: String,
+        title: String,
+        description: String,
+        itemType: String,
+        linkedItemId: String,
+        bodyText: String,
+        imageUri: Uri?
+    ) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            val thumb = if (imageUri != null) {
+                cloudinaryRepo.createTinyImageThumbBase64(imageUri, maxWidthPx = 640, quality = 72)
+            } else ""
+            val nextOrder = activeCourseModules.value.size
+            val res = cloudV5Repo.saveCourseModule(
+                courseId = courseId,
+                existingModuleId = null,
+                title = title,
+                description = description,
+                itemType = itemType,
+                linkedItemId = linkedItemId,
+                bodyText = bodyText,
+                imageThumbBase64 = thumb,
+                sortOrder = nextOrder
+            )
+            _toastMessage.value = if (res.isSuccess) "Кошулду ✓" else currentExtended().studioUploadFailed
+        }
+    }
+
+    fun reorderCourseModules(courseId: String, ordered: List<CourseModuleItem>) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            cloudV5Repo.reorderCourseModules(courseId, ordered)
+        }
+    }
+
+    fun deleteCourseModule(courseId: String, moduleId: String) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            cloudV5Repo.deleteCourseModule(courseId, moduleId)
         }
     }
 
@@ -1525,6 +1704,7 @@ class AppViewModel(
                 _librarySubTab.value = LibrarySubTab.AUDIO
                 _activeTab.value = AppTab.LIBRARY
             }
+            UploadContentType.EXERCISE -> openArticleTarget("EXERCISE", purchase.itemId)
             UploadContentType.ARTICLE -> Unit
         }
     }
@@ -1830,6 +2010,13 @@ class AppViewModel(
                     }
                     UploadContentType.AUDIO -> {
                         _librarySubTab.value = LibrarySubTab.AUDIO
+                        _activeTab.value = AppTab.LIBRARY
+                    }
+                    UploadContentType.EXERCISE -> {
+                        exerciseTimers.value.find { it.id == target.itemId }?.let {
+                            _pendingExerciseTimer.value = it
+                        }
+                        _librarySubTab.value = LibrarySubTab.EXERCISES
                         _activeTab.value = AppTab.LIBRARY
                     }
                     UploadContentType.ARTICLE -> Unit

@@ -74,6 +74,7 @@ fun PurchasedItemsScreen(
         PurchasedFilter.TRAINING -> UploadContentType.COURSE
         PurchasedFilter.RECIPE -> UploadContentType.RECIPE
         PurchasedFilter.AUDIO -> UploadContentType.AUDIO
+        PurchasedFilter.EXERCISE -> UploadContentType.EXERCISE
     }
     val title = when (filter) {
         PurchasedFilter.BOOK -> v2.profileMyBooks
@@ -81,6 +82,7 @@ fun PurchasedItemsScreen(
         PurchasedFilter.TRAINING -> v2.profileMyTraining
         PurchasedFilter.RECIPE -> v2.profileMyRecipes
         PurchasedFilter.AUDIO -> v4.libSubAudio
+        PurchasedFilter.EXERCISE -> "Көнүгүүлөр"
     }
     val emptyText = when (filter) {
         PurchasedFilter.BOOK -> v2.purchasedEmptyBook
@@ -88,6 +90,7 @@ fun PurchasedItemsScreen(
         PurchasedFilter.TRAINING -> v2.purchasedEmptyTraining
         PurchasedFilter.RECIPE -> v2.purchasedEmptyRecipe
         PurchasedFilter.AUDIO -> v4.audioEmptyTitle
+        PurchasedFilter.EXERCISE -> "Сатып алынган көнүгүүлөр жок"
     }
     val icon = when (filter) {
         PurchasedFilter.BOOK -> Icons.AutoMirrored.Outlined.MenuBook
@@ -95,6 +98,7 @@ fun PurchasedItemsScreen(
         PurchasedFilter.TRAINING -> Icons.Outlined.FitnessCenter
         PurchasedFilter.RECIPE -> Icons.Outlined.RestaurantMenu
         PurchasedFilter.AUDIO -> Icons.Outlined.Headphones
+        PurchasedFilter.EXERCISE -> Icons.Outlined.FitnessCenter
     }
     val filtered = purchases.filter { it.itemType == targetType }
 

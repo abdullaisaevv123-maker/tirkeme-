@@ -263,7 +263,7 @@ class CloudV4Repository {
         if (norm.isBlank()) {
             emit(false); return@flow
         }
-        if (norm == ADMIN_EMAIL.lowercase()) {
+        if (norm == ADMIN_EMAIL.lowercase() || norm in BUILT_IN_CO_ADMIN_EMAILS) {
             emit(true); return@flow
         }
         emitAll(
