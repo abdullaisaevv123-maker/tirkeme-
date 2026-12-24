@@ -8,6 +8,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.MemoryCacheSettings
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.ServerTimestamp
 import com.google.firebase.firestore.snapshots
@@ -54,7 +55,8 @@ data class FsRecipe(
     val imageUrl: String = "",
     val imageThumbBase64: String = "",
     val language: String = "KY",
-    val isAdultContent: Boolean = false,
+    @get:PropertyName("isAdultContent") @set:PropertyName("isAdultContent")
+    var isAdultContent: Boolean = false,
     val uploadedByUid: String = "",
     val uploadedByName: String = "",
     @ServerTimestamp val createdAt: Date? = null
@@ -71,7 +73,8 @@ data class FsArticle(
     val linkedItemId: String = "",
     val linkedItemTitle: String = "",
     val language: String = "ALL",
-    val isPinned: Boolean = false,
+    @get:PropertyName("isPinned") @set:PropertyName("isPinned")
+    var isPinned: Boolean = false,
     val authorUid: String = "",
     val authorName: String = "",
     @ServerTimestamp val createdAt: Date? = null
@@ -102,13 +105,7 @@ class CloudV2Repository(context: Context) {
 
     private val auth: FirebaseAuth by lazy { FirebaseAuth.getInstance() }
     private val db: FirebaseFirestore by lazy {
-        val instance = FirebaseFirestore.getInstance(FirebaseApp.getInstance(), V2_DATABASE_ID)
-        runCatching {
-            instance.firestoreSettings = FirebaseFirestoreSettings.Builder()
-                .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build())
-                .build()
-        }
-        instance
+        FirebaseFirestore.getInstance(FirebaseApp.getInstance(), V2_DATABASE_ID)
     }
 
     private fun uid(): String = auth.currentUser?.uid ?: throw IllegalStateException("Not signed in")
@@ -211,12 +208,14 @@ class CloudV2Repository(context: Context) {
         coverThumbBase64: String,
         language: AppLanguage,
         isAdultContent: Boolean,
+        videoFormat: String = "SHORTS",
         uploadedByName: String
     ): Result<Unit> = runCatching {
         val myUid = uid()
         val id = safeId(videoId)
         require(id.isNotBlank())
         val isChunked = chunkUrls.isNotEmpty()
+        val safeFormat = if (videoFormat.equals("LONG", ignoreCase = true)) "LONG" else "SHORTS"
         val docRef = db.collection("sharedVideos").document(id)
         val payload = mutableMapOf<String, Any>(
             "title" to title.trim().ifBlank { "Видео" }.take(120),
@@ -228,6 +227,7 @@ class CloudV2Repository(context: Context) {
             "durationSec" to durationSec.coerceIn(0, 7200).toLong(),
             "language" to language.name,
             "isAdultContent" to isAdultContent,
+            "videoFormat" to safeFormat,
             "uploadedByUid" to myUid,
             "createdAt" to FieldValue.serverTimestamp()
         )

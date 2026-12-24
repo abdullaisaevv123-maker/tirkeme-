@@ -17,23 +17,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.RestaurantMenu
-import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlayCircle
-import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,21 +45,25 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.AppTab
 import com.example.data.LocalExtendedStrings
-import com.example.data.LocalV2Strings
+import com.example.data.LocalV3Strings
 
 /**
- * Instagram-style floating rounded pill navigation bar with circular active icon rings.
- * Elevated & detached from the bottom edge while respecting system gesture/nav bar insets.
+ * 5-tab floating rounded pill navigation bar:
+ * 1. HOME (Башкы)
+ * 2. LIBRARY (Китеп — keeps Book icon; contains Books / Training / Recipes / Long Video)
+ * 3. SHORTS (Шортс — vertical short videos)
+ * 4. CHAT (Чат — News / Tech Support / Admin Panel with numeric unread badge)
+ * 5. PROFILE (Профиль — Name, Wallet, Purchased items, 3-dot settings menu)
  */
 @Composable
 fun FloatingNavBar(
     activeTab: AppTab,
-    profileBadgeCount: Int = 0,
+    chatBadgeCount: Int = 0,
     onSelectTab: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ex = LocalExtendedStrings.current
-    val v2 = LocalV2Strings.current
+    val v3 = LocalV3Strings.current
 
     Box(
         modifier = modifier
@@ -89,18 +92,16 @@ fun FloatingNavBar(
                     val selected = activeTab == tab
                     val label = when (tab) {
                         AppTab.HOME -> ex.tabHome
-                        AppTab.BOOK -> ex.tabBook
-                        AppTab.VIDEO -> ex.tabVideo
-                        AppTab.TRAINING -> ex.tabTraining
-                        AppTab.RECIPES -> v2.tabRecipes
+                        AppTab.LIBRARY -> v3.tabLibrary
+                        AppTab.SHORTS -> v3.tabShorts
+                        AppTab.CHAT -> v3.tabChat
                         AppTab.PROFILE -> ex.tabProfile
                     }
                     val icon = when (tab) {
                         AppTab.HOME -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
-                        AppTab.BOOK -> if (selected) Icons.AutoMirrored.Filled.MenuBook else Icons.AutoMirrored.Outlined.MenuBook
-                        AppTab.VIDEO -> if (selected) Icons.Filled.PlayCircle else Icons.Outlined.PlayCircle
-                        AppTab.TRAINING -> if (selected) Icons.Filled.FitnessCenter else Icons.Outlined.FitnessCenter
-                        AppTab.RECIPES -> if (selected) Icons.Filled.RestaurantMenu else Icons.Outlined.RestaurantMenu
+                        AppTab.LIBRARY -> if (selected) Icons.AutoMirrored.Filled.MenuBook else Icons.AutoMirrored.Outlined.MenuBook
+                        AppTab.SHORTS -> if (selected) Icons.Filled.PlayCircle else Icons.Outlined.PlayCircle
+                        AppTab.CHAT -> if (selected) Icons.AutoMirrored.Filled.Chat else Icons.AutoMirrored.Outlined.Chat
                         AppTab.PROFILE -> if (selected) Icons.Filled.Person else Icons.Outlined.Person
                     }
                     val ringColor by animateColorAsState(
@@ -139,8 +140,14 @@ fun FloatingNavBar(
                             modifier = Modifier.size(44.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                if (tab == AppTab.PROFILE && profileBadgeCount > 0) {
-                                    BadgedBox(badge = { Badge() }) {
+                                if (tab == AppTab.CHAT && chatBadgeCount > 0) {
+                                    BadgedBox(
+                                        badge = {
+                                            Badge {
+                                                Text(v3.chatUnreadBadge(chatBadgeCount))
+                                            }
+                                        }
+                                    ) {
                                         Icon(
                                             imageVector = icon,
                                             contentDescription = label,

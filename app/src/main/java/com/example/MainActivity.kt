@@ -24,6 +24,7 @@ import com.example.data.LocalExtendedStrings
 import com.example.data.LocalNewsStrings
 import com.example.data.LocalSupportStrings
 import com.example.data.LocalV2Strings
+import com.example.data.LocalV3Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.PreferencesRepository
 import com.example.data.UserPrefs
@@ -32,10 +33,12 @@ import com.example.data.newsStringsFor
 import com.example.data.stringsFor
 import com.example.data.supportStringsFor
 import com.example.data.v2StringsFor
+import com.example.data.v3StringsFor
 import com.example.data.walletStringsFor
 import com.example.ui.AppViewModel
 import com.example.ui.MashyguuApp
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.PreAuthLanguageScreen
 import com.example.ui.screens.signOutUser
 import com.example.ui.theme.MashyguuTheme
 import com.google.firebase.auth.FirebaseAuth
@@ -83,18 +86,31 @@ class MainActivity : ComponentActivity() {
                         LocalWalletStrings provides walletStringsFor(localPrefs.language),
                         LocalSupportStrings provides supportStringsFor(localPrefs.language),
                         LocalNewsStrings provides newsStringsFor(localPrefs.language),
-                        LocalV2Strings provides v2StringsFor(localPrefs.language)
+                        LocalV2Strings provides v2StringsFor(localPrefs.language),
+                        LocalV3Strings provides v3StringsFor(localPrefs.language)
                     ) {
-                        AuthScreen(
-                            selectedLanguage = localPrefs.language,
-                            onLanguageChange = { lang: AppLanguage ->
-                                scope.launch { prefsRepo.setLanguage(lang) }
-                            },
-                            firebaseReady = firebaseAuth != null,
-                            onAuthSuccess = {
-                                currentUser = runCatching { firebaseAuth?.currentUser }.getOrNull()
-                            }
-                        )
+                        if (!localPrefs.languageSelected) {
+                            PreAuthLanguageScreen(
+                                selectedLanguage = localPrefs.language,
+                                onSelectLanguage = { lang: AppLanguage ->
+                                    scope.launch { prefsRepo.setLanguage(lang, markSelected = false) }
+                                },
+                                onContinue = {
+                                    scope.launch { prefsRepo.setLanguage(localPrefs.language, markSelected = true) }
+                                }
+                            )
+                        } else {
+                            AuthScreen(
+                                selectedLanguage = localPrefs.language,
+                                onLanguageChange = { lang: AppLanguage ->
+                                    scope.launch { prefsRepo.setLanguage(lang, markSelected = true) }
+                                },
+                                firebaseReady = firebaseAuth != null,
+                                onAuthSuccess = {
+                                    currentUser = runCatching { firebaseAuth?.currentUser }.getOrNull()
+                                }
+                            )
+                        }
                     }
                 }
             } else {
@@ -114,7 +130,8 @@ class MainActivity : ComponentActivity() {
                             LocalWalletStrings provides walletStringsFor(uiState.prefs.language),
                             LocalSupportStrings provides supportStringsFor(uiState.prefs.language),
                             LocalNewsStrings provides newsStringsFor(uiState.prefs.language),
-                            LocalV2Strings provides v2StringsFor(uiState.prefs.language)
+                            LocalV2Strings provides v2StringsFor(uiState.prefs.language),
+                            LocalV3Strings provides v3StringsFor(uiState.prefs.language)
                         ) {
                             MashyguuApp(
                                 viewModel = vm,

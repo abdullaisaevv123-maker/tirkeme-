@@ -40,7 +40,7 @@ service cloud.firestore {
     function isCloudinaryRawUrl(url) {
       return url is string &&
         url.size() <= 500 &&
-        url.matches('^https://res\\.cloudinary\\.com/[a-zA-Z0-9_\\-]+/raw/upload/.+$');
+        url.matches('^https://res\\.cloudinary\\.com/[a-zA-Z0-9_\\-]+/(raw|image|video)/upload/.+$');
     }
 
     function isValidUserProfilePrefs(data, userId) {
@@ -58,6 +58,7 @@ service cloud.firestore {
         (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
         (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80)) &&
         (!('age' in data) || (data.age is int && data.age >= 0 && data.age <= 120)) &&
+        (!('gender' in data) || (data.gender is string && data.gender in ['', 'MALE', 'FEMALE'])) &&
         (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
         (!('region' in data) || (data.region is string && data.region.size() <= 80)) &&
         (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
@@ -102,7 +103,7 @@ service cloud.firestore {
         (!('freePreviewPages' in data) || (data.freePreviewPages is int && data.freePreviewPages >= 0 && data.freePreviewPages <= 500)) &&
         (!('isPagedMode' in data) || data.isPagedMode is bool) &&
         (
-          (data.isPagedMode == true && data.secureUrl is string && (data.secureUrl == '' || isCloudinaryRawUrl(data.secureUrl))) ||
+          (('isPagedMode' in data) && data.isPagedMode == true && data.secureUrl is string && (data.secureUrl == '' || isCloudinaryRawUrl(data.secureUrl))) ||
           isCloudinaryRawUrl(data.secureUrl)
         ) &&
         data.publicId is string && data.publicId.size() <= 256 &&
@@ -132,6 +133,7 @@ service cloud.firestore {
         (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 7200)) &&
         data.language in ['KY', 'RU', 'UZ'] &&
         data.isAdultContent is bool &&
+        (!('videoFormat' in data) || (data.videoFormat is string && data.videoFormat in ['SHORTS', 'LONG'])) &&
         (!('coverImageUrl' in data) || (data.coverImageUrl is string && (data.coverImageUrl == '' || isCloudinaryRawUrl(data.coverImageUrl)))) &&
         (!('coverThumbBase64' in data) || (data.coverThumbBase64 is string && data.coverThumbBase64.size() <= 60000)) &&
         (!('uploadedByName' in data) || (data.uploadedByName is string && data.uploadedByName.size() <= 80)) &&
@@ -202,7 +204,7 @@ service cloud.firestore {
           'userId', 'language', 'themeMode', 'soundEnabled', 'vibrationEnabled',
           'readerFontSizeSp', 'readerTheme', 'readerUseSerif', 'readerLineSpacing',
           'lastReadChapterId', 'disclaimerAccepted',
-          'onboardingCompleted', 'displayName', 'age', 'country', 'region', 'city', 'address',
+          'onboardingCompleted', 'displayName', 'age', 'gender', 'country', 'region', 'city', 'address',
           'createdAt', 'updatedAt'
         ]) &&
         isValidUserProfilePrefs(incoming(), userId);
@@ -216,7 +218,7 @@ service cloud.firestore {
           'language', 'themeMode', 'soundEnabled', 'vibrationEnabled',
           'readerFontSizeSp', 'readerTheme', 'readerUseSerif', 'readerLineSpacing',
           'lastReadChapterId', 'disclaimerAccepted',
-          'onboardingCompleted', 'displayName', 'age', 'country', 'region', 'city', 'address',
+          'onboardingCompleted', 'displayName', 'age', 'gender', 'country', 'region', 'city', 'address',
           'updatedAt'
         ]);
 
@@ -351,7 +353,7 @@ service cloud.firestore {
           'title', 'description', 'previewText', 'priceKgs',
           'videoUrl', 'videoPublicId', 'chunkCount', 'coverImageUrl',
           'coverThumbBase64', 'fileSizeBytes', 'durationSec', 'language',
-          'isAdultContent', 'uploadedByUid', 'uploadedByName', 'createdAt'
+          'isAdultContent', 'videoFormat', 'uploadedByUid', 'uploadedByName', 'createdAt'
         ]) &&
         isValidSharedVideo(incoming(), request.auth.uid);
 
@@ -566,6 +568,7 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'userId', 'userName', 'userEmail', 'lastMessage',
           'awaitingAdminReply', 'hasUnreadForAdmin', 'hasUnreadForUser',
+          'unreadCountForAdmin', 'unreadCountForUser',
           'lastTopUpAmountKgs', 'lastTopUpBank', 'updatedAt'
         ]) &&
         incoming().userId is string && incoming().userId == userId &&
@@ -575,6 +578,8 @@ service cloud.firestore {
         (!('lastMessage' in incoming()) || (incoming().lastMessage is string && incoming().lastMessage.size() <= 600)) &&
         (!('hasUnreadForAdmin' in incoming()) || incoming().hasUnreadForAdmin is bool) &&
         (!('hasUnreadForUser' in incoming()) || incoming().hasUnreadForUser is bool) &&
+        (!('unreadCountForAdmin' in incoming()) || (incoming().unreadCountForAdmin is int && incoming().unreadCountForAdmin >= 0 && incoming().unreadCountForAdmin <= 10000)) &&
+        (!('unreadCountForUser' in incoming()) || (incoming().unreadCountForUser is int && incoming().unreadCountForUser >= 0 && incoming().unreadCountForUser <= 10000)) &&
         (!('lastTopUpAmountKgs' in incoming()) || (incoming().lastTopUpAmountKgs is int && incoming().lastTopUpAmountKgs >= 0 && incoming().lastTopUpAmountKgs <= 1000000)) &&
         (!('lastTopUpBank' in incoming()) || (incoming().lastTopUpBank is string && incoming().lastTopUpBank.size() <= 20)) &&
         isValidTimestamp(incoming().updatedAt);
@@ -584,17 +589,20 @@ service cloud.firestore {
         incoming().keys().hasOnly([
           'userId', 'userName', 'userEmail', 'lastMessage',
           'awaitingAdminReply', 'hasUnreadForAdmin', 'hasUnreadForUser',
+          'unreadCountForAdmin', 'unreadCountForUser',
           'lastTopUpAmountKgs', 'lastTopUpBank', 'updatedAt'
         ]) &&
         (!('lastMessage' in incoming()) || (incoming().lastMessage is string && incoming().lastMessage.size() <= 600)) &&
+        (!('unreadCountForAdmin' in incoming()) || (incoming().unreadCountForAdmin is int && incoming().unreadCountForAdmin >= 0 && incoming().unreadCountForAdmin <= 10000)) &&
+        (!('unreadCountForUser' in incoming()) || (incoming().unreadCountForUser is int && incoming().unreadCountForUser >= 0 && incoming().unreadCountForUser <= 10000)) &&
         isValidTimestamp(incoming().updatedAt) &&
         (
           isAdmin() ||
           (
             isOwner(userId) &&
             (
-              // Clearing unread flag
-              incoming().diff(existing()).affectedKeys().hasOnly(['hasUnreadForUser', 'updatedAt']) ||
+              // Clearing unread flag & count
+              incoming().diff(existing()).affectedKeys().hasOnly(['hasUnreadForUser', 'unreadCountForUser', 'updatedAt']) ||
               // Locking thread when submitting a new top-up receipt
               (
                 incoming().awaitingAdminReply == true &&
@@ -603,6 +611,7 @@ service cloud.firestore {
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'userName', 'userEmail', 'lastMessage', 'awaitingAdminReply',
                   'hasUnreadForAdmin', 'hasUnreadForUser',
+                  'unreadCountForAdmin', 'unreadCountForUser',
                   'lastTopUpAmountKgs', 'lastTopUpBank', 'updatedAt'
                 ])
               ) ||
@@ -613,7 +622,8 @@ service cloud.firestore {
                 incoming().hasUnreadForAdmin == true &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'userName', 'userEmail', 'lastMessage',
-                  'hasUnreadForAdmin', 'hasUnreadForUser', 'updatedAt'
+                  'hasUnreadForAdmin', 'hasUnreadForUser',
+                  'unreadCountForAdmin', 'unreadCountForUser', 'updatedAt'
                 ])
               )
             )
@@ -628,10 +638,12 @@ service cloud.firestore {
         allow create: if isValidId(userId) &&
           isValidId(messageId) &&
           incoming().keys().hasAll(['senderUid', 'senderRole', 'text', 'createdAt']) &&
-          incoming().keys().hasOnly(['senderUid', 'senderRole', 'text', 'receiptThumbBase64', 'createdAt']) &&
+          incoming().keys().hasOnly(['senderUid', 'senderRole', 'text', 'receiptThumbBase64', 'readByAdmin', 'readByUser', 'createdAt']) &&
           incoming().senderUid is string && incoming().senderUid == request.auth.uid &&
           incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 1000 &&
           (!('receiptThumbBase64' in incoming()) || (incoming().receiptThumbBase64 is string && incoming().receiptThumbBase64.size() <= 60000)) &&
+          (!('readByAdmin' in incoming()) || incoming().readByAdmin is bool) &&
+          (!('readByUser' in incoming()) || incoming().readByUser is bool) &&
           isValidTimestamp(incoming().createdAt) &&
           (
             (isAdmin() && incoming().senderRole == 'ADMIN') ||
@@ -644,7 +656,24 @@ service cloud.firestore {
             )
           );
 
-        allow update, delete: if false;
+        allow update: if isValidId(userId) &&
+          isValidId(messageId) &&
+          (
+            (
+              isAdmin() &&
+              existing().senderRole in ['USER', 'SYSTEM'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['readByAdmin']) &&
+              incoming().readByAdmin == true
+            ) ||
+            (
+              isOwner(userId) &&
+              existing().senderRole == 'ADMIN' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['readByUser']) &&
+              incoming().readByUser == true
+            )
+          );
+
+        allow delete: if false;
       }
     }
 
@@ -780,6 +809,34 @@ service cloud.firestore {
         isValidTimestamp(incoming().updatedAt);
 
       allow delete: if isAdmin() && isValidId(bankId);
+    }
+
+    // ------------------------------------------------------------------
+    // Admin Users Directory (owner writes own profile summary; admin-only read)
+    // ------------------------------------------------------------------
+    match /userDirectory/{userId} {
+      allow get, list: if isAdmin();
+
+      allow create, update: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'userId', 'displayName', 'age', 'gender', 'email',
+          'country', 'region', 'city', 'address', 'language', 'updatedAt'
+        ]) &&
+        incoming().userId is string && incoming().userId == userId &&
+        (!('displayName' in incoming()) || (incoming().displayName is string && incoming().displayName.size() <= 80)) &&
+        (!('age' in incoming()) || (incoming().age is int && incoming().age >= 0 && incoming().age <= 120)) &&
+        (!('gender' in incoming()) || (incoming().gender is string && incoming().gender in ['', 'MALE', 'FEMALE'])) &&
+        (!('email' in incoming()) || (incoming().email is string && incoming().email.size() <= 120)) &&
+        (!('country' in incoming()) || (incoming().country is string && incoming().country.size() <= 80)) &&
+        (!('region' in incoming()) || (incoming().region is string && incoming().region.size() <= 80)) &&
+        (!('city' in incoming()) || (incoming().city is string && incoming().city.size() <= 80)) &&
+        (!('address' in incoming()) || (incoming().address is string && incoming().address.size() <= 160)) &&
+        (!('language' in incoming()) || (incoming().language is string && incoming().language in ['KY', 'RU', 'UZ'])) &&
+        isValidTimestamp(incoming().updatedAt);
+
+      allow delete: if isAdmin() && isValidId(userId);
     }
   }
 }

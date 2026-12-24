@@ -13,6 +13,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -41,6 +42,7 @@ data class FsUserProfilePrefs(
     val onboardingCompleted: Boolean = false,
     val displayName: String = "",
     val age: Long = 0L,
+    val gender: String = "",
     val country: String = "",
     val region: String = "",
     val city: String = "",
@@ -101,11 +103,15 @@ data class FsSharedPdf(
     val pageCount: Long = 1L,
     val fileSizeBytes: Long = 0L,
     val freePreviewPages: Long = 3L,
-    val isPagedMode: Boolean = false,
+    @get:PropertyName("isPagedMode")
+    @set:PropertyName("isPagedMode")
+    var isPagedMode: Boolean = false,
     val coverThumbBase64: String = "",
     val coverImageUrl: String = "",
     val language: String = "KY",
-    val isAdultContent: Boolean = false,
+    @get:PropertyName("isAdultContent")
+    @set:PropertyName("isAdultContent")
+    var isAdultContent: Boolean = false,
     val uploadedByUid: String = "",
     val uploadedByName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
@@ -127,7 +133,10 @@ data class FsSharedVideo(
     val fileSizeBytes: Long = 0L,
     val durationSec: Long = 0L,
     val language: String = "KY",
-    val isAdultContent: Boolean = false,
+    @get:PropertyName("isAdultContent")
+    @set:PropertyName("isAdultContent")
+    var isAdultContent: Boolean = false,
+    val videoFormat: String = "SHORTS",
     val uploadedByUid: String = "",
     val uploadedByName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
@@ -148,7 +157,9 @@ data class FsSharedCourse(
     val imagePublicId: String = "",
     val imageThumbBase64: String = "",
     val language: String = "KY",
-    val isAdultContent: Boolean = false,
+    @get:PropertyName("isAdultContent")
+    @set:PropertyName("isAdultContent")
+    var isAdultContent: Boolean = false,
     val uploadedByUid: String = "",
     val uploadedByName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
@@ -228,6 +239,8 @@ data class FsSupportThread(
     val awaitingAdminReply: Boolean = false,
     val hasUnreadForAdmin: Boolean = false,
     val hasUnreadForUser: Boolean = false,
+    val unreadCountForAdmin: Long = 0L,
+    val unreadCountForUser: Long = 0L,
     val lastTopUpAmountKgs: Long = 0L,
     val lastTopUpBank: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -241,7 +254,26 @@ data class FsSupportMessage(
     val senderRole: String = "USER",
     val text: String = "",
     val receiptThumbBase64: String = "",
+    val readByAdmin: Boolean = false,
+    val readByUser: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FsUserDirectoryItem(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val age: Long = 0L,
+    val gender: String = "",
+    val email: String = "",
+    val country: String = "",
+    val region: String = "",
+    val city: String = "",
+    val address: String = "",
+    val language: String = "KY",
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Keep
@@ -253,7 +285,9 @@ data class FsNewsItem(
     val body: String = "",
     val category: String = "ANNOUNCEMENT",
     val language: String = "ALL",
-    val isPinned: Boolean = false,
+    @get:PropertyName("isPinned")
+    @set:PropertyName("isPinned")
+    var isPinned: Boolean = false,
     val coverImageUrl: String = "",
     val coverThumbBase64: String = "",
     val authorUid: String = "",
@@ -312,6 +346,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                             onboardingCompleted = dto.onboardingCompleted,
                             displayName = dto.displayName,
                             age = dto.age.toInt().coerceIn(0, 120),
+                            gender = dto.gender,
                             country = dto.country,
                             region = dto.region,
                             city = dto.city,
@@ -392,6 +427,7 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (prefs.displayName.isNotBlank()) payload["displayName"] = prefs.displayName.trim().take(80)
+                if (prefs.gender in setOf("MALE", "FEMALE")) payload["gender"] = prefs.gender
                 if (prefs.country.isNotBlank()) payload["country"] = prefs.country.trim().take(80)
                 if (prefs.region.isNotBlank()) payload["region"] = prefs.region.trim().take(80)
                 if (prefs.city.isNotBlank()) payload["city"] = prefs.city.trim().take(80)
@@ -569,8 +605,15 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
             db.collection("sharedPdfs")
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(FsSharedPdf::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                    snap.documents.mapNotNull { doc ->
+                        val dto = doc.toObject(FsSharedPdf::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?: return@mapNotNull null
+                        val rawPaged = doc.getBoolean("isPagedMode")
+                        val rawAdult = doc.getBoolean("isAdultContent")
+                        dto.isPagedMode = rawPaged ?: (dto.isPagedMode || dto.secureUrl.isBlank())
+                        if (rawAdult != null) dto.isAdultContent = rawAdult
+                        dto
+                    }.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 }
                 .catch { handleStreamError(it, OperationType.LIST, path, uid) }
         )
@@ -1163,6 +1206,8 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
         awaitingAdminReply = dto.awaitingAdminReply,
         hasUnreadForAdmin = dto.hasUnreadForAdmin,
         hasUnreadForUser = dto.hasUnreadForUser,
+        unreadCountForAdmin = dto.unreadCountForAdmin.toInt().coerceAtLeast(if (dto.hasUnreadForAdmin) 1 else 0),
+        unreadCountForUser = dto.unreadCountForUser.toInt().coerceAtLeast(if (dto.hasUnreadForUser) 1 else 0),
         lastTopUpAmountKgs = dto.lastTopUpAmountKgs.toInt(),
         lastTopUpBank = dto.lastTopUpBank,
         updatedAtMillis = dto.updatedAt?.toDate()?.time ?: 0L
@@ -1174,6 +1219,8 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
         senderRole = enumValues<SupportMessageRole>().firstOrNull { it.name == dto.senderRole } ?: SupportMessageRole.USER,
         text = dto.text,
         receiptThumbBase64 = dto.receiptThumbBase64,
+        readByAdmin = dto.readByAdmin,
+        readByUser = dto.readByUser,
         createdAtMillis = dto.createdAt?.toDate()?.time ?: 0L
     )
 
@@ -1246,6 +1293,8 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                     "awaitingAdminReply" to true,
                     "hasUnreadForAdmin" to true,
                     "hasUnreadForUser" to false,
+                    "unreadCountForAdmin" to 1L,
+                    "unreadCountForUser" to 0L,
                     "lastTopUpAmountKgs" to amountKgs.coerceIn(0, 1_000_000).toLong(),
                     "lastTopUpBank" to bank.label,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1259,6 +1308,8 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                     "awaitingAdminReply" to true,
                     "hasUnreadForAdmin" to true,
                     "hasUnreadForUser" to false,
+                    "unreadCountForAdmin" to FieldValue.increment(1L),
+                    "unreadCountForUser" to 0L,
                     "lastTopUpAmountKgs" to amountKgs.coerceIn(0, 1_000_000).toLong(),
                     "lastTopUpBank" to bank.label,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1274,6 +1325,8 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                 "senderUid" to uid,
                 "senderRole" to SupportMessageRole.SYSTEM.name,
                 "text" to cleanText.take(1000),
+                "readByAdmin" to false,
+                "readByUser" to true,
                 "createdAt" to FieldValue.serverTimestamp()
             )
             if (receiptThumbBase64.isNotBlank() && receiptThumbBase64.length <= 60_000) {
@@ -1309,6 +1362,8 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                     "awaitingAdminReply" to false,
                     "hasUnreadForAdmin" to true,
                     "hasUnreadForUser" to false,
+                    "unreadCountForAdmin" to 1L,
+                    "unreadCountForUser" to 0L,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (userName.isNotBlank()) payload["userName"] = userName.trim().take(80)
@@ -1321,6 +1376,8 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                     "lastMessage" to cleanText.take(600),
                     "hasUnreadForAdmin" to true,
                     "hasUnreadForUser" to false,
+                    "unreadCountForAdmin" to FieldValue.increment(1L),
+                    "unreadCountForUser" to 0L,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (userName.isNotBlank()) payload["userName"] = userName.trim().take(80)
@@ -1334,6 +1391,8 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                     "senderUid" to uid,
                     "senderRole" to SupportMessageRole.USER.name,
                     "text" to cleanText,
+                    "readByAdmin" to false,
+                    "readByUser" to true,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1366,6 +1425,8 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                     "awaitingAdminReply" to false,
                     "hasUnreadForAdmin" to false,
                     "hasUnreadForUser" to true,
+                    "unreadCountForAdmin" to 0L,
+                    "unreadCountForUser" to 1L,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (targetUserName.isNotBlank()) payload["userName"] = targetUserName.trim().take(80)
@@ -1378,6 +1439,8 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                         "awaitingAdminReply" to false,
                         "hasUnreadForAdmin" to false,
                         "hasUnreadForUser" to true,
+                        "unreadCountForAdmin" to 0L,
+                        "unreadCountForUser" to FieldValue.increment(1L),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -1389,6 +1452,8 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
                     "senderUid" to adminUid,
                     "senderRole" to SupportMessageRole.ADMIN.name,
                     "text" to cleanText,
+                    "readByAdmin" to true,
+                    "readByUser" to false,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1406,13 +1471,27 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
             val uid = requireUserId()
             val ref = db.collection("supportThreads").document(uid)
             val snap = ref.get().await()
-            if (snap.exists() && (snap.getBoolean("hasUnreadForUser") == true)) {
+            if (snap.exists() && ((snap.getBoolean("hasUnreadForUser") == true) || ((snap.getLong("unreadCountForUser") ?: 0L) > 0L))) {
                 ref.update(
                     mapOf(
                         "hasUnreadForUser" to false,
+                        "unreadCountForUser" to 0L,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+            }
+            if (snap.exists()) {
+                val unreadSnap = ref.collection("messages")
+                    .whereEqualTo("senderRole", SupportMessageRole.ADMIN.name)
+                    .get().await()
+                val toMark = unreadSnap.documents.filter { it.getBoolean("readByUser") != true }
+                if (toMark.isNotEmpty()) {
+                    toMark.chunked(400).forEach { chunk ->
+                        val batch = db.batch()
+                        chunk.forEach { batch.update(it.reference, "readByUser", true) }
+                        batch.commit().await()
+                    }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1427,13 +1506,28 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
             requireUserId()
             val ref = db.collection("supportThreads").document(targetUserId)
             val snap = ref.get().await()
-            if (snap.exists() && (snap.getBoolean("hasUnreadForAdmin") == true)) {
+            if (snap.exists() && ((snap.getBoolean("hasUnreadForAdmin") == true) || ((snap.getLong("unreadCountForAdmin") ?: 0L) > 0L))) {
                 ref.update(
                     mapOf(
                         "hasUnreadForAdmin" to false,
+                        "unreadCountForAdmin" to 0L,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+            }
+            if (snap.exists()) {
+                val msgsSnap = ref.collection("messages").get().await()
+                val toMark = msgsSnap.documents.filter {
+                    val role = it.getString("senderRole") ?: SupportMessageRole.USER.name
+                    role != SupportMessageRole.ADMIN.name && it.getBoolean("readByAdmin") != true
+                }
+                if (toMark.isNotEmpty()) {
+                    toMark.chunked(400).forEach { chunk ->
+                        val batch = db.batch()
+                        chunk.forEach { batch.update(it.reference, "readByAdmin", true) }
+                        batch.commit().await()
+                    }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1441,6 +1535,75 @@ class CloudSyncRepository(private val db: FirebaseFirestore) {
         } catch (_: Exception) {
             Result.success(Unit)
         }
+    }
+
+    // ---------- Admin User Directory ----------
+
+    suspend fun upsertUserDirectoryEntry(
+        displayName: String,
+        age: Int,
+        gender: String,
+        email: String,
+        country: String,
+        region: String,
+        city: String,
+        address: String,
+        language: AppLanguage
+    ): Result<Unit> {
+        var docPath = "userDirectory"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("userDirectory").document(uid)
+            docPath = ref.path
+            val payload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "displayName" to displayName.trim().ifBlank { email.substringBefore("@").ifBlank { "Колдонуучу" } }.take(80),
+                "age" to age.coerceIn(0, 120).toLong(),
+                "language" to language.name,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (gender in setOf("MALE", "FEMALE")) payload["gender"] = gender
+            if (email.isNotBlank()) payload["email"] = email.trim().take(120)
+            if (country.isNotBlank()) payload["country"] = country.trim().take(80)
+            if (region.isNotBlank()) payload["region"] = region.trim().take(80)
+            if (city.isNotBlank()) payload["city"] = city.trim().take(80)
+            if (address.isNotBlank()) payload["address"] = address.trim().take(160)
+            ref.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeUserDirectory(adminUid: String): Flow<List<UserDirectoryItem>> = flow {
+        val path = "userDirectory"
+        emitAll(
+            db.collection("userDirectory")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(FsUserDirectoryItem::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .map { dto ->
+                            UserDirectoryItem(
+                                userId = dto.userId.ifBlank { dto.id },
+                                displayName = dto.displayName,
+                                age = dto.age.toInt().coerceIn(0, 120),
+                                gender = dto.gender,
+                                email = dto.email,
+                                country = dto.country,
+                                region = dto.region,
+                                city = dto.city,
+                                address = dto.address,
+                                language = dto.language.ifBlank { "KY" },
+                                updatedAtMillis = dto.updatedAt?.toDate()?.time ?: 0L
+                            )
+                        }
+                        .sortedByDescending { it.updatedAtMillis }
+                }
+                .catch { handleStreamError(it, OperationType.LIST, path, adminUid) }
+        )
     }
 
     // ---------- News & Announcements feed ----------

@@ -28,6 +28,7 @@ import com.example.data.CloudinaryConfigurationException
 import com.example.data.CloudinaryPdfRepository
 import com.example.data.CloudinarySettings
 import com.example.data.GuideTopicId
+import com.example.data.LibrarySubTab
 import com.example.data.LocalizedContent
 import com.example.data.MeasurementItem
 import com.example.data.NewsItem
@@ -55,9 +56,11 @@ import com.example.data.TopUpBank
 import com.example.data.TopUpRequestItem
 import com.example.data.TopUpStatus
 import com.example.data.UploadContentType
+import com.example.data.UserDirectoryItem
 import com.example.data.UserPdfEntity
 import com.example.data.UserPrefs
 import com.example.data.VideoCommentItem
+import com.example.data.VideoFormat
 import com.example.data.WalletAccount
 import com.example.data.extendedStringsFor
 import com.example.data.newsStringsFor
@@ -95,6 +98,7 @@ import java.util.UUID
 data class MainUiState(
     val userId: String = "",
     val activeTab: AppTab = AppTab.HOME,
+    val librarySubTab: LibrarySubTab = LibrarySubTab.BOOKS,
     val prefs: UserPrefs = UserPrefs(),
     val cloudPrefsLoaded: Boolean = false,
     val completedDayKeys: Set<String> = emptySet(),
@@ -153,6 +157,8 @@ data class MainUiState(
     val paywallTarget: PaywallTarget? = null,
     val pendingTrainingCourse: SharedCourseItem? = null,
     val pendingRecipe: RecipeItem? = null,
+    val pendingLongVideo: SharedVideoItem? = null,
+    val userDirectory: List<UserDirectoryItem> = emptyList(),
     val toastMessage: String? = null
 ) {
     val purchasedKeys: Set<String>
@@ -177,6 +183,7 @@ class AppViewModel(
     private val _isLoadingBook = MutableStateFlow(true)
     private val _cloudPrefsLoaded = MutableStateFlow(false)
     private val _activeTab = MutableStateFlow(AppTab.HOME)
+    private val _librarySubTab = MutableStateFlow(LibrarySubTab.BOOKS)
     private val _searchQuery = MutableStateFlow("")
     private val _showBookmarksOnly = MutableStateFlow(false)
     private val _openReaderChapterId = MutableStateFlow<String?>(null)
@@ -210,6 +217,7 @@ class AppViewModel(
     private val _paywallTarget = MutableStateFlow<PaywallTarget?>(null)
     private val _pendingTrainingCourse = MutableStateFlow<SharedCourseItem?>(null)
     private val _pendingRecipe = MutableStateFlow<RecipeItem?>(null)
+    private val _pendingLongVideo = MutableStateFlow<SharedVideoItem?>(null)
     private val _toastMessage = MutableStateFlow<String?>(null)
 
     private val _timerState = MutableStateFlow(TimerState())
@@ -340,6 +348,7 @@ class AppViewModel(
                     durationSec = dto.durationSec.toInt(),
                     language = parseLang(dto.language),
                     isAdultContent = dto.isAdultContent,
+                    videoFormat = dto.videoFormat.ifBlank { VideoFormat.SHORTS.wireValue },
                     uploadedByUid = dto.uploadedByUid,
                     uploadedByName = dto.uploadedByName,
                     createdAtMillis = dto.createdAt?.toDate()?.time ?: 0L
@@ -454,10 +463,29 @@ class AppViewModel(
         }
         if (targetId == null) flowOf(emptyList())
         else cloudRepo.observeSupportMessages(targetId, currentUserId)
+            .onEach { list ->
+                if (list.isNotEmpty()) {
+                    if (isAdmin && studioOpen && !adminThreadId.isNullOrBlank()) {
+                        val hasUnread = list.any { it.senderRole != com.example.data.SupportMessageRole.ADMIN && !it.readByAdmin }
+                        if (hasUnread) viewModelScope.launch { cloudRepo.markSupportThreadReadByAdmin(adminThreadId) }
+                    } else if (!isAdmin && chatOpen) {
+                        val hasUnread = list.any { it.senderRole == com.example.data.SupportMessageRole.ADMIN && !it.readByUser }
+                        if (hasUnread) viewModelScope.launch { cloudRepo.markSupportThreadReadByUser() }
+                    }
+                }
+            }
             .catch { e ->
                 if (isPureCancellation(e)) throw e
                 emit(emptyList())
             }
+    }
+
+    private val safeUserDirectory = (
+        if (isAdmin) cloudRepo.observeUserDirectory(currentUserId)
+        else flowOf(emptyList())
+    ).catch { e ->
+        if (isPureCancellation(e)) throw e
+        emit(emptyList())
     }
 
     private val safeRecipes = cloudV2Repo.observeRecipes()
@@ -598,8 +626,9 @@ class AppViewModel(
         combine(safeRecipes, safeArticles, safePaymentBanks) { rc, ar, bk -> Triple(rc, ar, bk) },
         combine(_openPagedPdfId, safeActivePagedPdfPages) { id, pgs -> id to pgs },
         combine(safeActiveVideoLikes, _videoLikesMap, safeActiveVideoComments) { _, mapVal, cm -> mapVal to cm },
-        combine(_purchasedFilter, _pendingRecipe, _mediaUploadStatusText) { pf, pr, st -> Triple(pf, pr, st) }
-    ) { content, paged, social, misc ->
+        combine(_purchasedFilter, _pendingRecipe, _mediaUploadStatusText) { pf, pr, st -> Triple(pf, pr, st) },
+        combine(_librarySubTab, _pendingLongVideo, safeUserDirectory) { lst, plv, ud -> Triple(lst, plv, ud) }
+    ) { content, paged, social, misc, v3 ->
         V2Bundle(
             recipes = content.first,
             articles = content.second,
@@ -610,7 +639,10 @@ class AppViewModel(
             activeVideoComments = social.second,
             purchasedFilter = misc.first,
             pendingRecipe = misc.second,
-            uploadStatusText = misc.third
+            uploadStatusText = misc.third,
+            librarySubTab = v3.first,
+            pendingLongVideo = v3.second,
+            userDirectory = v3.third
         )
     }
 
@@ -629,6 +661,7 @@ class AppViewModel(
         MainUiState(
             userId = currentUserId,
             activeTab = bp.uiCore.tab,
+            librarySubTab = v2.librarySubTab,
             prefs = cloud.prefs,
             cloudPrefsLoaded = cloud.cloudLoaded,
             completedDayKeys = cloud.dayKeys,
@@ -687,6 +720,8 @@ class AppViewModel(
             paywallTarget = wallet.overlay.paywallTarget,
             pendingTrainingCourse = overlay.pendingCourse,
             pendingRecipe = v2.pendingRecipe,
+            pendingLongVideo = v2.pendingLongVideo,
+            userDirectory = v2.userDirectory,
             toastMessage = overlay.toast
         )
     }.stateIn(
@@ -931,6 +966,10 @@ class AppViewModel(
         _activeTab.value = tab
     }
 
+    fun selectLibrarySubTab(subTab: LibrarySubTab) {
+        _librarySubTab.value = subTab
+    }
+
     fun openGuide(topicId: GuideTopicId) {
         _activeGuideModal.value = topicId
     }
@@ -1142,7 +1181,8 @@ class AppViewModel(
             return
         }
         _pendingTrainingCourse.value = course
-        _activeTab.value = AppTab.TRAINING
+        _librarySubTab.value = LibrarySubTab.TRAINING
+        _activeTab.value = AppTab.LIBRARY
     }
 
     fun clearPendingTrainingCourse() {
@@ -1151,6 +1191,10 @@ class AppViewModel(
 
     fun clearPendingRecipe() {
         _pendingRecipe.value = null
+    }
+
+    fun clearPendingLongVideo() {
+        _pendingLongVideo.value = null
     }
 
     fun openPurchasedItems(filter: PurchasedFilter) {
@@ -1164,16 +1208,29 @@ class AppViewModel(
     fun openArticleTarget(linkedType: String, linkedItemId: String) {
         when (linkedType) {
             "PDF" -> uiState.value.sharedPdfs.find { it.id == linkedItemId }?.let { openSharedPdf(it) }
-                ?: run { _activeTab.value = AppTab.BOOK }
+                ?: run {
+                    _librarySubTab.value = LibrarySubTab.BOOKS
+                    _activeTab.value = AppTab.LIBRARY
+                }
             "VIDEO" -> {
                 val vid = uiState.value.sharedVideos.find { it.id == linkedItemId }
                 if (vid != null && !isAdmin && vid.priceKgs > 0 &&
                     !uiState.value.purchasedKeys.contains(PurchaseItem.keyFor(UploadContentType.VIDEO, vid.id))
-                ) openPaywallForVideo(vid)
-                else _activeTab.value = AppTab.VIDEO
+                ) {
+                    openPaywallForVideo(vid)
+                } else if (vid != null && vid.isLongVideo) {
+                    _pendingLongVideo.value = vid
+                    _librarySubTab.value = LibrarySubTab.VIDEOS
+                    _activeTab.value = AppTab.LIBRARY
+                } else {
+                    _activeTab.value = AppTab.SHORTS
+                }
             }
             "COURSE" -> uiState.value.sharedCourses.find { it.id == linkedItemId }?.let { openCourseOnTrainingTab(it) }
-                ?: run { _activeTab.value = AppTab.TRAINING }
+                ?: run {
+                    _librarySubTab.value = LibrarySubTab.TRAINING
+                    _activeTab.value = AppTab.LIBRARY
+                }
             "RECIPE" -> {
                 val rc = uiState.value.recipes.find { it.id == linkedItemId }
                 if (rc != null) {
@@ -1181,9 +1238,13 @@ class AppViewModel(
                         uiState.value.purchasedKeys.contains(PurchaseItem.keyFor(UploadContentType.RECIPE, rc.id))
                     if (unlocked) {
                         _pendingRecipe.value = rc
-                        _activeTab.value = AppTab.RECIPES
+                        _librarySubTab.value = LibrarySubTab.RECIPES
+                        _activeTab.value = AppTab.LIBRARY
                     } else openPaywallForRecipe(rc)
-                } else _activeTab.value = AppTab.RECIPES
+                } else {
+                    _librarySubTab.value = LibrarySubTab.RECIPES
+                    _activeTab.value = AppTab.LIBRARY
+                }
             }
         }
     }
@@ -1218,6 +1279,7 @@ class AppViewModel(
         language: AppLanguage,
         displayName: String,
         age: Int,
+        gender: String,
         country: String,
         region: String,
         city: String,
@@ -1225,10 +1287,12 @@ class AppViewModel(
     ) {
         viewModelScope.launch {
             val safeAge = age.coerceIn(10, 120)
+            val safeGender = gender.takeIf { it == "MALE" || it == "FEMALE" }.orEmpty()
             prefsRepo.saveProfile(
                 language = language,
                 displayName = displayName,
                 age = safeAge,
+                gender = safeGender,
                 country = country,
                 region = region,
                 city = city,
@@ -1237,26 +1301,38 @@ class AppViewModel(
             )
             val updated = uiState.value.prefs.copy(
                 language = language,
+                languageSelected = true,
                 displayName = displayName.trim().take(80),
                 age = safeAge,
+                gender = safeGender,
                 country = country.trim().take(80),
                 region = region.trim().take(80),
                 city = city.trim().take(80),
                 address = address.trim().take(160),
                 onboardingCompleted = true
             )
-            cloudRepo.updatePrefsField(
-                mapOf(
-                    "language" to language.name,
-                    "displayName" to updated.displayName,
-                    "age" to safeAge.toLong(),
-                    "country" to updated.country,
-                    "region" to updated.region,
-                    "city" to updated.city,
-                    "address" to updated.address,
-                    "onboardingCompleted" to true
-                ),
-                updated
+            val cloudUpdates = mutableMapOf<String, Any>(
+                "language" to language.name,
+                "displayName" to updated.displayName,
+                "age" to safeAge.toLong(),
+                "country" to updated.country,
+                "region" to updated.region,
+                "city" to updated.city,
+                "address" to updated.address,
+                "onboardingCompleted" to true
+            )
+            if (safeGender.isNotEmpty()) cloudUpdates["gender"] = safeGender
+            cloudRepo.updatePrefsField(cloudUpdates, updated)
+            cloudRepo.upsertUserDirectoryEntry(
+                displayName = updated.displayName,
+                age = safeAge,
+                gender = safeGender,
+                email = userEmail,
+                country = updated.country,
+                region = updated.region,
+                city = updated.city,
+                address = updated.address,
+                language = language
             )
         }
     }
@@ -1264,6 +1340,7 @@ class AppViewModel(
     fun updateProfile(
         displayName: String,
         age: Int,
+        gender: String,
         country: String,
         region: String,
         city: String,
@@ -1272,10 +1349,12 @@ class AppViewModel(
         viewModelScope.launch {
             val lang = uiState.value.prefs.language
             val safeAge = age.coerceIn(10, 120)
+            val safeGender = gender.takeIf { it == "MALE" || it == "FEMALE" }.orEmpty()
             prefsRepo.saveProfile(
                 language = lang,
                 displayName = displayName,
                 age = safeAge,
+                gender = safeGender,
                 country = country,
                 region = region,
                 city = city,
@@ -1285,23 +1364,34 @@ class AppViewModel(
             val updated = uiState.value.prefs.copy(
                 displayName = displayName.trim().take(80),
                 age = safeAge,
+                gender = safeGender,
                 country = country.trim().take(80),
                 region = region.trim().take(80),
                 city = city.trim().take(80),
                 address = address.trim().take(160),
                 onboardingCompleted = true
             )
-            cloudRepo.updatePrefsField(
-                mapOf(
-                    "displayName" to updated.displayName,
-                    "age" to safeAge.toLong(),
-                    "country" to updated.country,
-                    "region" to updated.region,
-                    "city" to updated.city,
-                    "address" to updated.address,
-                    "onboardingCompleted" to true
-                ),
-                updated
+            val cloudUpdates = mutableMapOf<String, Any>(
+                "displayName" to updated.displayName,
+                "age" to safeAge.toLong(),
+                "country" to updated.country,
+                "region" to updated.region,
+                "city" to updated.city,
+                "address" to updated.address,
+                "onboardingCompleted" to true
+            )
+            if (safeGender.isNotEmpty()) cloudUpdates["gender"] = safeGender
+            cloudRepo.updatePrefsField(cloudUpdates, updated)
+            cloudRepo.upsertUserDirectoryEntry(
+                displayName = updated.displayName,
+                age = safeAge,
+                gender = safeGender,
+                email = userEmail,
+                country = updated.country,
+                region = updated.region,
+                city = updated.city,
+                address = updated.address,
+                language = lang
             )
             _toastMessage.value = extendedStringsFor(lang).profileSavedToast
         }
@@ -1449,14 +1539,25 @@ class AppViewModel(
                 _toastMessage.value = currentWalletStrings().paywallPurchasedToast(target.title)
                 when (target.itemType) {
                     UploadContentType.PDF -> uiState.value.sharedPdfs.find { it.id == target.itemId }?.let { openSharedPdf(it, skipLockCheck = true) }
-                    UploadContentType.VIDEO -> _activeTab.value = AppTab.VIDEO
+                    UploadContentType.VIDEO -> {
+                        val vid = uiState.value.sharedVideos.find { it.id == target.itemId }
+                        if (vid != null && vid.isLongVideo) {
+                            _pendingLongVideo.value = vid
+                            _librarySubTab.value = LibrarySubTab.VIDEOS
+                            _activeTab.value = AppTab.LIBRARY
+                        } else {
+                            _activeTab.value = AppTab.SHORTS
+                        }
+                    }
                     UploadContentType.COURSE -> uiState.value.sharedCourses.find { it.id == target.itemId }?.let {
                         _pendingTrainingCourse.value = it
-                        _activeTab.value = AppTab.TRAINING
+                        _librarySubTab.value = LibrarySubTab.TRAINING
+                        _activeTab.value = AppTab.LIBRARY
                     }
                     UploadContentType.RECIPE -> uiState.value.recipes.find { it.id == target.itemId }?.let {
                         _pendingRecipe.value = it
-                        _activeTab.value = AppTab.RECIPES
+                        _librarySubTab.value = LibrarySubTab.RECIPES
+                        _activeTab.value = AppTab.LIBRARY
                     }
                     UploadContentType.ARTICLE -> Unit
                 }
@@ -1620,9 +1721,11 @@ class AppViewModel(
         previewText: String,
         priceKgs: Int,
         language: AppLanguage,
-        isAdult: Boolean
+        isAdult: Boolean,
+        videoFormat: String = VideoFormat.SHORTS.wireValue
     ) {
         if (_isUploadingMedia.value) return
+        val safeFormat = VideoFormat.fromWire(videoFormat).wireValue
         viewModelScope.launch {
             _isUploadingMedia.value = true
             _mediaUploadProgress.value = 0f
@@ -1677,7 +1780,8 @@ class AppViewModel(
                             coverThumbBase64 = coverThumb,
                             language = language,
                             isAdultContent = isAdult,
-                            uploadedByName = authorName
+                            uploadedByName = authorName,
+                            videoFormat = safeFormat
                         )
                     },
                     onFailure = { Result.failure(it) }
@@ -1704,7 +1808,8 @@ class AppViewModel(
                             coverThumbBase64 = coverThumb,
                             language = language,
                             isAdultContent = isAdult,
-                            uploadedByName = authorName
+                            uploadedByName = authorName,
+                            videoFormat = safeFormat
                         )
                     },
                     onFailure = { Result.failure(it) }
@@ -1943,8 +2048,9 @@ class AppViewModel(
             _toastMessage.value = currentExtended().adultBlockedToast
             return
         }
-        // Option 1: Paged books always open so users read `freePreviewPages` free before paywall card
-        if (shared.isPagedMode) {
+        // Option 1: Paged books (or any book without a legacy raw PDF URL) always open in PagedBookReaderScreen
+        // so users read `freePreviewPages` free before paywall card and never hit downloadPdfToFile("").
+        if (shared.isPagedMode || shared.secureUrl.isBlank()) {
             _openReaderChapterId.value = null
             _openPdfId.value = null
             _openPagedPdfId.value = shared.id
@@ -1956,9 +2062,18 @@ class AppViewModel(
             openPaywallForPdf(shared)
             return
         }
+        openLegacyPdfFallback(shared)
+    }
+
+    fun openLegacyPdfFallback(shared: SharedPdfItem) {
+        if (shared.secureUrl.isBlank()) {
+            _toastMessage.value = currentStrings().downloadPdfFailed
+            return
+        }
         val localId = "cloud_${shared.id}"
         val existingLocal = uiState.value.userPdfs.find { it.id == localId }
         if (existingLocal != null && pdfRepo.hasSharedCache(shared.id)) {
+            _openPagedPdfId.value = null
             _openReaderChapterId.value = null
             _openPdfId.value = localId
             return
@@ -1968,6 +2083,7 @@ class AppViewModel(
             val cacheFile = pdfRepo.getSharedCacheFile(shared.id)
             if (cacheFile.exists() && cacheFile.length() > 0L) {
                 val registered = pdfRepo.registerSharedPdfCache(shared, cacheFile)
+                _openPagedPdfId.value = null
                 _openReaderChapterId.value = null
                 _openPdfId.value = registered.id
                 return@launch
@@ -1981,6 +2097,7 @@ class AppViewModel(
                 val registered = pdfRepo.registerSharedPdfCache(shared, file)
                 _downloadingSharedPdfId.value = null
                 _pdfDownloadProgress.value = 0f
+                _openPagedPdfId.value = null
                 _openReaderChapterId.value = null
                 _openPdfId.value = registered.id
             }.onFailure {
@@ -2133,10 +2250,10 @@ class AppViewModel(
 
     fun setLanguage(language: AppLanguage) {
         viewModelScope.launch {
-            prefsRepo.setLanguage(language)
+            prefsRepo.setLanguage(language, markSelected = true)
             cloudRepo.updatePrefsField(
                 mapOf("language" to language.name),
-                uiState.value.prefs.copy(language = language)
+                uiState.value.prefs.copy(language = language, languageSelected = true)
             )
         }
     }
@@ -2522,7 +2639,10 @@ class AppViewModel(
         val activeVideoComments: List<VideoCommentItem>,
         val purchasedFilter: PurchasedFilter?,
         val pendingRecipe: RecipeItem?,
-        val uploadStatusText: String?
+        val uploadStatusText: String?,
+        val librarySubTab: LibrarySubTab,
+        val pendingLongVideo: SharedVideoItem?,
+        val userDirectory: List<UserDirectoryItem>
     )
 
     private data class V2CombinedTail(

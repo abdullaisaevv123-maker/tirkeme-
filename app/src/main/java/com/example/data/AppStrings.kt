@@ -214,7 +214,7 @@ fun stringsFor(language: AppLanguage): AppStrings = when (language) {
 }
 
 val KyStrings = AppStrings(
-    appName = "Машыгуу",
+    appName = "Чемпион Мен",
     appSubtitle = "Тынч, коопсуз жана системалуу программа",
     tabHome = "Башкы",
     tabExercises = "Көнүгүү",
@@ -412,7 +412,7 @@ val KyStrings = AppStrings(
 )
 
 val RuStrings = AppStrings(
-    appName = "Машыгуу",
+    appName = "Чемпион Мен",
     appSubtitle = "Спокойная, безопасная и системная программа",
     tabHome = "Главная",
     tabExercises = "Тренинг",
@@ -610,7 +610,7 @@ val RuStrings = AppStrings(
 )
 
 val UzStrings = AppStrings(
-    appName = "Mashg'ulot",
+    appName = "Chempion Men",
     appSubtitle = "Tinch, xavfsiz va tizimli dastur",
     tabHome = "Bosh",
     tabExercises = "Mashq",

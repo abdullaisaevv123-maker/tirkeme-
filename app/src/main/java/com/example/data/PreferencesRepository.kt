@@ -18,6 +18,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 class PreferencesRepository(private val context: Context) {
     private object Keys {
         val LANGUAGE = stringPreferencesKey("app_language")
+        val LANGUAGE_SELECTED = booleanPreferencesKey("app_language_selected")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
         val VIBRATION_ENABLED = booleanPreferencesKey("vibration_enabled")
@@ -30,6 +31,7 @@ class PreferencesRepository(private val context: Context) {
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val DISPLAY_NAME = stringPreferencesKey("profile_display_name")
         val AGE = intPreferencesKey("profile_age")
+        val GENDER = stringPreferencesKey("profile_gender")
         val COUNTRY = stringPreferencesKey("profile_country")
         val REGION = stringPreferencesKey("profile_region")
         val CITY = stringPreferencesKey("profile_city")
@@ -49,8 +51,10 @@ class PreferencesRepository(private val context: Context) {
             lastReadChapterId = p[Keys.LAST_CHAPTER_ID] ?: "intro",
             disclaimerAccepted = p[Keys.DISCLAIMER_ACCEPTED] ?: false,
             onboardingCompleted = p[Keys.ONBOARDING_COMPLETED] ?: false,
+            languageSelected = p[Keys.LANGUAGE_SELECTED] ?: false,
             displayName = p[Keys.DISPLAY_NAME].orEmpty(),
             age = p[Keys.AGE] ?: 0,
+            gender = p[Keys.GENDER].orEmpty(),
             country = p[Keys.COUNTRY].orEmpty(),
             region = p[Keys.REGION].orEmpty(),
             city = p[Keys.CITY].orEmpty(),
@@ -58,8 +62,11 @@ class PreferencesRepository(private val context: Context) {
         )
     }
 
-    suspend fun setLanguage(language: AppLanguage) {
-        context.dataStore.edit { it[Keys.LANGUAGE] = language.name }
+    suspend fun setLanguage(language: AppLanguage, markSelected: Boolean = true) {
+        context.dataStore.edit {
+            it[Keys.LANGUAGE] = language.name
+            if (markSelected) it[Keys.LANGUAGE_SELECTED] = true
+        }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -102,6 +109,7 @@ class PreferencesRepository(private val context: Context) {
         language: AppLanguage,
         displayName: String,
         age: Int,
+        gender: String,
         country: String,
         region: String,
         city: String,
@@ -110,8 +118,10 @@ class PreferencesRepository(private val context: Context) {
     ) {
         context.dataStore.edit {
             it[Keys.LANGUAGE] = language.name
+            it[Keys.LANGUAGE_SELECTED] = true
             it[Keys.DISPLAY_NAME] = displayName.trim().take(80)
             it[Keys.AGE] = age.coerceIn(0, 120)
+            it[Keys.GENDER] = if (gender in setOf("MALE", "FEMALE")) gender else ""
             it[Keys.COUNTRY] = country.trim().take(80)
             it[Keys.REGION] = region.trim().take(80)
             it[Keys.CITY] = city.trim().take(80)

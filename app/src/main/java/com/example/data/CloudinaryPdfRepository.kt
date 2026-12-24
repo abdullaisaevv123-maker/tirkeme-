@@ -140,7 +140,10 @@ class CloudinaryPdfRepository(
         if (url.scheme != "https") return false
         if (url.host != "res.cloudinary.com") return false
         val path = url.encodedPath
-        return path.contains("/raw/upload/") && !path.contains("..")
+        val allowedType = path.contains("/raw/upload/") ||
+            path.contains("/image/upload/") ||
+            path.contains("/video/upload/")
+        return allowedType && !path.contains("..")
     }
 
     suspend fun uploadRawPdf(

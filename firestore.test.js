@@ -667,4 +667,148 @@ test('V2: recipes + atomic purchase, articles, paymentBanks, and dynamic topUpRe
   await assertSucceeds(rBuy.commit());
 });
 
+test('V3: Cloudinary image/video URLs, videoFormat, profile gender, userDirectory, and chat read receipts', async () => {
+  const admin = testEnv.authenticatedContext('admin_uid', {
+    email: 'abdullaisaevv123@gmail.com',
+    email_verified: true,
+  }).firestore({ databaseId: DATABASE_ID });
+  const u1 = testEnv.authenticatedContext('u1', { email: 'u1@example.com', email_verified: true })
+    .firestore({ databaseId: DATABASE_ID });
+  const u2 = testEnv.authenticatedContext('u2', { email: 'u2@example.com', email_verified: true })
+    .firestore({ databaseId: DATABASE_ID });
 
+  // Cloudinary /image/upload/ and /video/upload/ accepted for paged books and videos
+  await assertSucceeds(admin.doc('sharedPdfs/v3_pdf').set({
+    title: 'V3 Китеп',
+    priceKgs: 100,
+    freePreviewPages: 3,
+    isPagedMode: true,
+    secureUrl: '',
+    publicId: 'paged_v3_pdf',
+    pageCount: 5,
+    fileSizeBytes: 123456,
+    coverImageUrl: 'https://res.cloudinary.com/demo-cloud/image/upload/v1/mashyguu_book_pages/cover.jpg',
+    language: 'KY',
+    isAdultContent: false,
+    uploadedByUid: 'admin_uid',
+    createdAt: pastDate(),
+  }));
+  await assertSucceeds(admin.doc('sharedPdfs/v3_pdf/pages/p_0').set({
+    index: 0,
+    imageUrl: 'https://res.cloudinary.com/demo-cloud/image/upload/v1/mashyguu_book_pages/p0.jpg',
+  }));
+  await assertSucceeds(admin.doc('sharedVideos/v3_long').set({
+    title: 'V3 Узун видео',
+    priceKgs: 0,
+    videoUrl: 'https://res.cloudinary.com/demo-cloud/video/upload/v1/mashyguu_videos/long.mp4',
+    videoPublicId: 'mashyguu_videos/long',
+    videoFormat: 'LONG',
+    fileSizeBytes: 9000000,
+    durationSec: 600,
+    language: 'KY',
+    isAdultContent: false,
+    uploadedByUid: 'admin_uid',
+    createdAt: pastDate(),
+  }));
+  await assertFails(admin.doc('sharedVideos/v3_bad_fmt').set({
+    title: 'Bad Format',
+    priceKgs: 0,
+    videoUrl: 'https://res.cloudinary.com/demo-cloud/video/upload/v1/mashyguu_videos/bad.mp4',
+    videoPublicId: 'mashyguu_videos/bad',
+    videoFormat: 'REEL',
+    fileSizeBytes: 1000,
+    language: 'KY',
+    isAdultContent: false,
+    uploadedByUid: 'admin_uid',
+    createdAt: pastDate(),
+  }));
+
+  // Profile gender validation
+  await assertSucceeds(u1.doc('users/u1/profile/settings').set(validPrefs('u1', {
+    onboardingCompleted: true,
+    displayName: 'Бекзат',
+    age: 26,
+    gender: 'MALE',
+    country: 'Кыргызстан',
+  })));
+  await assertFails(u1.doc('users/u1/profile/settings').update({
+    gender: 'OTHER',
+    updatedAt: pastDate(),
+  }));
+
+  // userDirectory: owner writes own entry; other users denied; admin reads/lists
+  await assertSucceeds(u1.doc('userDirectory/u1').set({
+    userId: 'u1',
+    displayName: 'Бекзат',
+    age: 26,
+    gender: 'MALE',
+    email: 'u1@example.com',
+    country: 'Кыргызстан',
+    region: 'Чуй',
+    city: 'Бишкек',
+    language: 'KY',
+    updatedAt: pastDate(),
+  }));
+  await assertFails(u1.doc('userDirectory/u2').set({
+    userId: 'u2',
+    displayName: 'Fake',
+    updatedAt: pastDate(),
+  }));
+  await assertFails(u1.doc('userDirectory/u1').get());
+  await assertFails(u2.doc('userDirectory/u1').get());
+  await assertFails(u2.collection('userDirectory').get());
+  await assertSucceeds(admin.doc('userDirectory/u1').get());
+  await assertSucceeds(admin.collection('userDirectory').get());
+
+  // Chat unread counts & read receipts (readByAdmin / readByUser)
+  await assertSucceeds(u1.doc('supportThreads/u1').set({
+    userId: 'u1',
+    userName: 'Бекзат',
+    userEmail: 'u1@example.com',
+    lastMessage: 'Салам',
+    awaitingAdminReply: false,
+    hasUnreadForAdmin: true,
+    hasUnreadForUser: false,
+    unreadCountForAdmin: 1,
+    unreadCountForUser: 0,
+    updatedAt: pastDate(),
+  }));
+  await assertSucceeds(u1.doc('supportThreads/u1/messages/m1').set({
+    senderUid: 'u1',
+    senderRole: 'USER',
+    text: 'Салам, суроом бар',
+    readByAdmin: false,
+    readByUser: true,
+    createdAt: pastDate(),
+  }));
+  // User cannot spoof readByAdmin on own message
+  await assertFails(u1.doc('supportThreads/u1/messages/m1').update({ readByAdmin: true }));
+  // Admin can mark user message as read
+  await assertSucceeds(admin.doc('supportThreads/u1/messages/m1').update({ readByAdmin: true }));
+  // Admin sends reply
+  await assertSucceeds(admin.doc('supportThreads/u1/messages/m2').set({
+    senderUid: 'admin_uid',
+    senderRole: 'ADMIN',
+    text: 'Саламатсызбы, жардам берейин!',
+    readByAdmin: true,
+    readByUser: false,
+    createdAt: pastDate(),
+  }));
+  await assertSucceeds(admin.doc('supportThreads/u1').update({
+    lastMessage: 'Саламатсызбы, жардам берейин!',
+    hasUnreadForAdmin: false,
+    hasUnreadForUser: true,
+    unreadCountForAdmin: 0,
+    unreadCountForUser: 1,
+    updatedAt: pastDate(),
+  }));
+  // User can mark admin message as read and clear unreadCountForUser
+  await assertSucceeds(u1.doc('supportThreads/u1/messages/m2').update({ readByUser: true }));
+  await assertSucceeds(u1.doc('supportThreads/u1').update({
+    hasUnreadForUser: false,
+    unreadCountForUser: 0,
+    updatedAt: pastDate(),
+  }));
+  // Other user cannot mark u1 messages as read
+  await assertFails(u2.doc('supportThreads/u1/messages/m2').update({ readByUser: true }));
+});

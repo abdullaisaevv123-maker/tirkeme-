@@ -93,7 +93,8 @@ fun TrainingScreen(
     onAddMeasurement: (lengthCm: Float, girthCm: Float, note: String) -> Unit,
     onDeleteMeasurement: (String) -> Unit,
     onDeleteCourse: (SharedCourseItem) -> Unit,
-    contentPadding: PaddingValues
+    contentPadding: PaddingValues,
+    showHeader: Boolean = true
 ) {
     val s = LocalAppStrings.current
     val ex = LocalExtendedStrings.current
@@ -186,18 +187,20 @@ fun TrainingScreen(
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 12.dp,
+            top = if (showHeader) contentPadding.calculateTopPadding() + 12.dp else 8.dp,
             bottom = contentPadding.calculateBottomPadding() + 104.dp
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item {
-            Text(
-                text = ex.tabTraining,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
+        if (showHeader) {
+            item {
+                Text(
+                    text = ex.tabTraining,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
         }
 
         // #1 Hero Card: "Мүчөнү чоңойтуу көнүгүүсү" (all 5-week plan, timers, breathing & journal inside!)

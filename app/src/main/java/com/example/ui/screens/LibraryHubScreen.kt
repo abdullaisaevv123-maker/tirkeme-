@@ -1,0 +1,727 @@
+package com.example.ui.screens
+
+import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.RestaurantMenu
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.data.LibrarySubTab
+import com.example.data.LocalAppStrings
+import com.example.data.LocalV3Strings
+import com.example.data.LocalWalletStrings
+import com.example.data.PurchaseItem
+import com.example.data.RecipeItem
+import com.example.data.SharedCourseItem
+import com.example.data.SharedPdfItem
+import com.example.data.SharedVideoItem
+import com.example.data.UploadContentType
+import com.example.data.VideoCommentItem
+import com.example.ui.MainUiState
+import com.example.ui.components.PillBadge
+import com.example.ui.components.VideoCommentsSheet
+import java.io.File
+
+/**
+ * Unified Library Hub (Tab 2 — keeps the Book icon in bottom nav):
+ * Contains 4 clean sub-tabs:
+ * 1. Китеп (Books grid)
+ * 2. Тренинг (5-week plan + courses)
+ * 3. Рецепт (Recipes)
+ * 4. Видео (Long-format videos uploaded in chunks, with likes & comments)
+ */
+@Composable
+fun LibraryHubScreen(
+    selectedSubTab: LibrarySubTab,
+    onSelectSubTab: (LibrarySubTab) -> Unit,
+    uiState: MainUiState,
+    currentUserId: String,
+    isAdmin: Boolean,
+    purchasedIds: Set<String>,
+    visibleSharedPdfs: List<SharedPdfItem>,
+    downloadingSharedPdfId: String?,
+    onOpenSharedPdf: (SharedPdfItem) -> Unit,
+    onDeleteSharedPdf: (SharedPdfItem) -> Unit,
+    visibleCourses: List<SharedCourseItem>,
+    initialSelectedCourse: SharedCourseItem?,
+    onClearInitialCourse: () -> Unit,
+    onLockedCourseClick: (SharedCourseItem) -> Unit,
+    onStartStepTimer: (Int) -> Unit,
+    onStartFullSession: () -> Unit,
+    onOpenBreathing: () -> Unit,
+    onToggleDay: (Int, Int) -> Unit,
+    onAddMeasurement: (Float, Float, String) -> Unit,
+    onDeleteMeasurement: (String) -> Unit,
+    onDeleteCourse: (SharedCourseItem) -> Unit,
+    recipes: List<RecipeItem>,
+    initialSelectedRecipe: RecipeItem?,
+    onClearInitialRecipe: () -> Unit,
+    onLockedRecipeClick: (RecipeItem) -> Unit,
+    onDeleteRecipe: (RecipeItem) -> Unit,
+    longVideos: List<SharedVideoItem>,
+    initialSelectedLongVideo: SharedVideoItem?,
+    onClearInitialLongVideo: () -> Unit,
+    videoLikesMap: Map<String, Set<String>>,
+    activeComments: List<VideoCommentItem>,
+    ensureVideoCached: suspend (SharedVideoItem, (Float) -> Unit) -> Result<File>,
+    isVideoCached: (String) -> Boolean,
+    onLockedVideoClick: (SharedVideoItem) -> Unit,
+    onDeleteVideo: (SharedVideoItem) -> Unit,
+    onObserveVideoSocial: (String) -> Unit,
+    onToggleVideoLike: (String) -> Unit,
+    onPostVideoComment: (String, String) -> Unit,
+    onDeleteVideoComment: (String, VideoCommentItem) -> Unit = { _, _ -> },
+    contentPadding: PaddingValues
+) {
+    val v3 = LocalV3Strings.current
+    var playingVideo by remember(initialSelectedLongVideo) { mutableStateOf(initialSelectedLongVideo) }
+
+    if (playingVideo != null) {
+        val video = playingVideo!!
+        val likes = videoLikesMap[video.id].orEmpty()
+        LongVideoPlayerScreen(
+            video = video,
+            currentUserId = currentUserId,
+            isAdmin = isAdmin,
+            isLiked = currentUserId.isNotBlank() && likes.contains(currentUserId),
+            likeCount = likes.size,
+            comments = activeComments,
+            ensureVideoCached = ensureVideoCached,
+            onObserveVideoSocial = { onObserveVideoSocial(video.id) },
+            onToggleLike = { onToggleVideoLike(video.id) },
+            onPostComment = { text -> onPostVideoComment(video.id, text) },
+            onDeleteComment = { comment -> onDeleteVideoComment(video.id, comment) },
+            onBack = {
+                playingVideo = null
+                onClearInitialLongVideo()
+            }
+        )
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(top = contentPadding.calculateTopPadding() + 8.dp)
+    ) {
+        Text(
+            text = v3.tabLibrary,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LibrarySubTabChip(
+                label = v3.libSubBooks,
+                icon = Icons.Outlined.MenuBook,
+                selected = selectedSubTab == LibrarySubTab.BOOKS,
+                onClick = { onSelectSubTab(LibrarySubTab.BOOKS) },
+                testTag = "lib_subtab_books"
+            )
+            LibrarySubTabChip(
+                label = v3.libSubTraining,
+                icon = Icons.Outlined.FitnessCenter,
+                selected = selectedSubTab == LibrarySubTab.TRAINING,
+                onClick = { onSelectSubTab(LibrarySubTab.TRAINING) },
+                testTag = "lib_subtab_training"
+            )
+            LibrarySubTabChip(
+                label = v3.libSubRecipes,
+                icon = Icons.Outlined.RestaurantMenu,
+                selected = selectedSubTab == LibrarySubTab.RECIPES,
+                onClick = { onSelectSubTab(LibrarySubTab.RECIPES) },
+                testTag = "lib_subtab_recipes"
+            )
+            LibrarySubTabChip(
+                label = v3.libSubVideos,
+                icon = Icons.Outlined.VideoLibrary,
+                selected = selectedSubTab == LibrarySubTab.VIDEOS,
+                onClick = { onSelectSubTab(LibrarySubTab.VIDEOS) },
+                testTag = "lib_subtab_videos"
+            )
+        }
+
+        val childPadding = PaddingValues(
+            top = 0.dp,
+            bottom = contentPadding.calculateBottomPadding()
+        )
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (selectedSubTab) {
+                LibrarySubTab.BOOKS -> BookLibraryScreen(
+                    isAdmin = isAdmin,
+                    purchasedIds = purchasedIds,
+                    visibleSharedPdfs = visibleSharedPdfs,
+                    downloadingSharedPdfId = downloadingSharedPdfId,
+                    onOpenSharedPdf = onOpenSharedPdf,
+                    onDeleteSharedPdf = onDeleteSharedPdf,
+                    contentPadding = childPadding,
+                    showHeader = false
+                )
+                LibrarySubTab.TRAINING -> TrainingScreen(
+                    uiState = uiState,
+                    isAdmin = isAdmin,
+                    purchasedIds = purchasedIds,
+                    visibleCourses = visibleCourses,
+                    initialSelectedCourse = initialSelectedCourse,
+                    onClearInitialCourse = onClearInitialCourse,
+                    onLockedCourseClick = onLockedCourseClick,
+                    onStartStepTimer = onStartStepTimer,
+                    onStartFullSession = onStartFullSession,
+                    onOpenBreathing = onOpenBreathing,
+                    onToggleDay = onToggleDay,
+                    onAddMeasurement = onAddMeasurement,
+                    onDeleteMeasurement = onDeleteMeasurement,
+                    onDeleteCourse = onDeleteCourse,
+                    contentPadding = childPadding,
+                    showHeader = false
+                )
+                LibrarySubTab.RECIPES -> RecipesScreen(
+                    recipes = recipes,
+                    isAdmin = isAdmin,
+                    purchasedIds = purchasedIds,
+                    initialSelectedRecipe = initialSelectedRecipe,
+                    onClearInitialRecipe = onClearInitialRecipe,
+                    onLockedRecipeClick = onLockedRecipeClick,
+                    onDeleteRecipe = onDeleteRecipe,
+                    contentPadding = childPadding,
+                    showHeader = false
+                )
+                LibrarySubTab.VIDEOS -> LongVideosListContent(
+                    videos = longVideos,
+                    isAdmin = isAdmin,
+                    purchasedIds = purchasedIds,
+                    isVideoCached = isVideoCached,
+                    onOpenVideo = { video ->
+                        val unlocked = isAdmin || video.priceKgs == 0 ||
+                            purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.VIDEO, video.id))
+                        if (unlocked) playingVideo = video else onLockedVideoClick(video)
+                    },
+                    onDeleteVideo = onDeleteVideo,
+                    contentPadding = childPadding
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibrarySubTabChip(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .height(48.dp)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun LongVideosListContent(
+    videos: List<SharedVideoItem>,
+    isAdmin: Boolean,
+    purchasedIds: Set<String>,
+    isVideoCached: (String) -> Boolean,
+    onOpenVideo: (SharedVideoItem) -> Unit,
+    onDeleteVideo: (SharedVideoItem) -> Unit,
+    contentPadding: PaddingValues
+) {
+    val s = LocalAppStrings.current
+    val v3 = LocalV3Strings.current
+    val w = LocalWalletStrings.current
+    var pendingDelete by remember { mutableStateOf<SharedVideoItem?>(null) }
+
+    if (videos.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 32.dp, end = 32.dp, bottom = contentPadding.calculateBottomPadding() + 80.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.size(72.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Outlined.PlayCircleOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = v3.longVideosEmptyTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = v3.longVideosEmptySub,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 8.dp,
+                bottom = contentPadding.calculateBottomPadding() + 104.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            items(videos, key = { it.id }) { video ->
+                val unlocked = isAdmin || video.priceKgs == 0 ||
+                    purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.VIDEO, video.id))
+                val thumb by rememberBase64Bitmap(video.coverThumbBase64)
+                val cached = remember(video.id) { isVideoCached(video.id) }
+
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenVideo(video) }
+                        .testTag("long_video_card_${video.id}")
+                ) {
+                    Column {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .background(Color.Black)
+                        ) {
+                            val bmp = thumb
+                            if (bmp != null && !bmp.isRecycled) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = video.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(Color(0xFF1F2937), Color(0xFF0F172A))
+                                            )
+                                        )
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.25f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (unlocked) Color.White.copy(alpha = 0.92f) else Color(0xFFD4AF37),
+                                    modifier = Modifier.size(56.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (unlocked) Icons.Filled.PlayArrow else Icons.Outlined.Lock,
+                                            contentDescription = v3.longVideoWatchBtn,
+                                            tint = Color(0xFF111827),
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.TopStart)
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (!unlocked && video.priceKgs > 0) {
+                                    PillBadge(
+                                        text = "${video.priceKgs} ${w.walletCurrency}",
+                                        containerColor = Color(0xFFD4AF37),
+                                        contentColor = Color(0xFF1A1405)
+                                    )
+                                } else if (cached) {
+                                    PillBadge(
+                                        text = "OK",
+                                        containerColor = Color(0xFF16A34A).copy(alpha = 0.85f),
+                                        contentColor = Color.White
+                                    )
+                                } else {
+                                    Spacer(Modifier.size(1.dp))
+                                }
+
+                                if (isAdmin) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.55f)
+                                    ) {
+                                        IconButton(onClick = { pendingDelete = video }) {
+                                            Icon(
+                                                Icons.Outlined.DeleteOutline,
+                                                contentDescription = s.delete,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = video.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (video.description.isNotBlank()) {
+                                Text(
+                                    text = video.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pendingDelete?.let { video ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(s.sharedDeleteTitle) },
+            text = { Text(s.sharedDeleteBody(video.title)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteVideo(video)
+                    pendingDelete = null
+                }) { Text(s.delete, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text(s.cancel) }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LongVideoPlayerScreen(
+    video: SharedVideoItem,
+    currentUserId: String,
+    isAdmin: Boolean,
+    isLiked: Boolean,
+    likeCount: Int,
+    comments: List<VideoCommentItem>,
+    ensureVideoCached: suspend (SharedVideoItem, (Float) -> Unit) -> Result<File>,
+    onObserveVideoSocial: () -> Unit,
+    onToggleLike: () -> Unit,
+    onPostComment: (String) -> Unit,
+    onDeleteComment: (VideoCommentItem) -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+    val s = LocalAppStrings.current
+    var cachedFile by remember(video.id) { mutableStateOf<File?>(null) }
+    var progress by remember(video.id) { mutableFloatStateOf(0f) }
+    var errorMsg by remember(video.id) { mutableStateOf<String?>(null) }
+    var showComments by remember { mutableStateOf(false) }
+
+    LaunchedEffect(video.id) {
+        onObserveVideoSocial()
+        errorMsg = null
+        val res = ensureVideoCached(video) { p -> progress = p }
+        res.onSuccess { cachedFile = it }
+            .onFailure { errorMsg = it.localizedMessage ?: "Video load error" }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = video.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("long_video_back")) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.back)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(innerPadding)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                val file = cachedFile
+                when {
+                    file != null && file.exists() -> {
+                        AndroidView(
+                            factory = { ctx ->
+                                VideoView(ctx).apply {
+                                    val controller = MediaController(ctx)
+                                    controller.setAnchorView(this)
+                                    setMediaController(controller)
+                                    setVideoURI(Uri.fromFile(file))
+                                    setOnPreparedListener { mp ->
+                                        mp.isLooping = false
+                                        start()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    errorMsg != null -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(20.dp)
+                        ) {
+                            Text(
+                                text = errorMsg.orEmpty(),
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                    else -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 36.dp)
+                        ) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+                            LinearProgressIndicator(
+                                progress = { progress.coerceIn(0f, 1f) },
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = Color.White.copy(alpha = 0.25f),
+                                strokeCap = StrokeCap.Round,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = "${(progress * 100).toInt()}%",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = video.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = onToggleLike,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("$likeCount")
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { showComments = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("${comments.size}", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (video.description.isNotBlank()) {
+                    Text(
+                        text = video.description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    if (showComments) {
+        VideoCommentsSheet(
+            comments = comments,
+            currentUserId = currentUserId,
+            isAdmin = isAdmin,
+            onSendComment = onPostComment,
+            onDeleteComment = onDeleteComment,
+            onDismiss = { showComments = false }
+        )
+    }
+}

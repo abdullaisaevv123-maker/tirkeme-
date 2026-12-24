@@ -72,7 +72,8 @@ fun BookLibraryScreen(
     downloadingSharedPdfId: String?,
     onOpenSharedPdf: (SharedPdfItem) -> Unit,
     onDeleteSharedPdf: (SharedPdfItem) -> Unit,
-    contentPadding: PaddingValues
+    contentPadding: PaddingValues,
+    showHeader: Boolean = true
 ) {
     val s = LocalAppStrings.current
     val ex = LocalExtendedStrings.current
@@ -84,14 +85,16 @@ fun BookLibraryScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(top = contentPadding.calculateTopPadding() + 12.dp)
+            .padding(top = if (showHeader) contentPadding.calculateTopPadding() + 12.dp else 0.dp)
     ) {
-        Text(
-            text = ex.tabBook,
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
-        )
+        if (showHeader) {
+            Text(
+                text = ex.tabBook,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+            )
+        }
 
         if (visibleSharedPdfs.isEmpty()) {
             Box(

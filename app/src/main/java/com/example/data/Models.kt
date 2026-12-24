@@ -25,11 +25,27 @@ enum class AppLanguage(val code: String, val nativeLabel: String, val shortCode:
  */
 enum class AppTab(val label: String) {
     HOME("Башкы"),
-    BOOK("Китеп"),
-    VIDEO("Видео"),
-    TRAINING("Тренинг"),
-    RECIPES("Рецепттер"),
+    LIBRARY("Китеп"),
+    SHORTS("Шортс"),
+    CHAT("Чат"),
     PROFILE("Профиль")
+}
+
+enum class LibrarySubTab {
+    BOOKS,
+    TRAINING,
+    RECIPES,
+    VIDEOS
+}
+
+enum class VideoFormat(val wireValue: String) {
+    SHORTS("SHORTS"),
+    LONG("LONG");
+
+    companion object {
+        fun fromWire(value: String?): VideoFormat =
+            if (value.equals("LONG", ignoreCase = true)) LONG else SHORTS
+    }
 }
 
 enum class UploadContentType {
@@ -125,10 +141,14 @@ data class SharedVideoItem(
     val durationSec: Int = 0,
     val language: AppLanguage = AppLanguage.KY,
     val isAdultContent: Boolean = false,
+    val videoFormat: String = "SHORTS",
     val uploadedByUid: String,
     val uploadedByName: String,
     val createdAtMillis: Long
-)
+) {
+    val isLongVideo: Boolean
+        get() = videoFormat.equals("LONG", ignoreCase = true)
+}
 
 data class VideoCommentItem(
     val id: String = "",
@@ -290,6 +310,8 @@ data class SupportThreadItem(
     val awaitingAdminReply: Boolean = false,
     val hasUnreadForAdmin: Boolean = false,
     val hasUnreadForUser: Boolean = false,
+    val unreadCountForAdmin: Int = 0,
+    val unreadCountForUser: Int = 0,
     val lastTopUpAmountKgs: Int = 0,
     val lastTopUpBank: String = "",
     val updatedAtMillis: Long = 0L
@@ -301,8 +323,30 @@ data class SupportMessageItem(
     val senderRole: SupportMessageRole = SupportMessageRole.USER,
     val text: String = "",
     val receiptThumbBase64: String = "",
+    val readByAdmin: Boolean = false,
+    val readByUser: Boolean = false,
     val createdAtMillis: Long = 0L
 )
+
+data class UserDirectoryItem(
+    val userId: String = "",
+    val displayName: String = "",
+    val age: Int = 0,
+    val gender: String = "", // "", "MALE", "FEMALE"
+    val email: String = "",
+    val country: String = "",
+    val region: String = "",
+    val city: String = "",
+    val address: String = "",
+    val language: String = "KY",
+    val updatedAtMillis: Long = 0L
+) {
+    val locationSummary: String
+        get() = listOf(country, region, city, address)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(", ")
+}
 
 data class NewsItem(
     val id: String = "",
@@ -394,8 +438,10 @@ data class UserPrefs(
     val disclaimerAccepted: Boolean = false,
     // Onboarding & Profile fields
     val onboardingCompleted: Boolean = false,
+    val languageSelected: Boolean = false,
     val displayName: String = "",
     val age: Int = 0,
+    val gender: String = "", // "", "MALE", "FEMALE"
     val country: String = "",
     val region: String = "",
     val city: String = "",

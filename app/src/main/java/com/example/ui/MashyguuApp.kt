@@ -47,19 +47,18 @@ import com.example.ui.components.GuideDetailSheet
 import com.example.ui.components.PurchasePaywallSheet
 import com.example.ui.components.WalletTopUpSheet
 import com.example.ui.screens.AdminStudioScreen
-import com.example.ui.screens.BookLibraryScreen
 import com.example.ui.screens.BookReaderScreen
+import com.example.ui.screens.ChatHubScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LibraryHubScreen
 import com.example.ui.screens.NewsScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PagedBookReaderScreen
 import com.example.ui.screens.PdfReaderScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.PurchasedItemsScreen
-import com.example.ui.screens.RecipesScreen
 import com.example.ui.screens.SupportChatScreen
 import com.example.ui.screens.TimerScreen
-import com.example.ui.screens.TrainingScreen
 import com.example.ui.screens.VideoShortsScreen
 
 @Composable
@@ -125,14 +124,14 @@ fun MashyguuApp(
         return
     }
 
-    // Mandatory 3-step onboarding right after Google Sign-In
+    // 2-step onboarding right after Google Sign-In (Name/Age/Gender -> Verified Country/Location)
     if (uiState.cloudPrefsLoaded && !uiState.prefs.onboardingCompleted) {
         OnboardingScreen(
             initialLanguage = uiState.prefs.language,
             initialName = uiState.prefs.displayName.ifBlank { userDisplayName },
             onLanguagePreviewChange = { viewModel.setLanguage(it) },
-            onComplete = { lang, name, age, country, region, city, address ->
-                viewModel.completeOnboarding(lang, name, age, country, region, city, address)
+            onComplete = { lang, name, age, gender, country, region, city, address ->
+                viewModel.completeOnboarding(lang, name, age, gender, country, region, city, address)
             }
         )
         return
@@ -151,6 +150,12 @@ fun MashyguuApp(
     }
     val visibleVideos = remember(uiState.sharedVideos, lang, isAdult) {
         uiState.sharedVideos.filter { it.language == lang && (isAdult || !it.isAdultContent) }
+    }
+    val shortVideos = remember(visibleVideos) {
+        visibleVideos.filter { !it.isLongVideo }
+    }
+    val longVideos = remember(visibleVideos) {
+        visibleVideos.filter { it.isLongVideo }
     }
     val visibleCourses = remember(uiState.sharedCourses, lang, isAdult) {
         uiState.sharedCourses.filter { it.language == lang && (isAdult || !it.isAdultContent) }
@@ -175,9 +180,23 @@ fun MashyguuApp(
         uiState.openPagedPdfId?.let { id -> uiState.sharedPdfs.find { it.id == id } }
     }
 
-    val adminBadgeCount = remember(uiState.topUpRequests, uiState.supportThreads, isAdmin) {
+    val adminUnreadSupportCount = remember(uiState.supportThreads, isAdmin) {
         if (!isAdmin) 0
-        else pendingTopUpCount + uiState.supportThreads.count { it.hasUnreadForAdmin || it.awaitingAdminReply }
+        else uiState.supportThreads.sumOf {
+            if (it.unreadCountForAdmin > 0) it.unreadCountForAdmin
+            else if (it.hasUnreadForAdmin || it.awaitingAdminReply) 1
+            else 0
+        }
+    }
+    val userUnreadSupportCount = remember(uiState.userSupportThread, isAdmin) {
+        if (isAdmin) 0
+        else {
+            val thr = uiState.userSupportThread
+            if (thr == null) 0
+            else if (thr.unreadCountForUser > 0) thr.unreadCountForUser
+            else if (thr.hasUnreadForUser) 1
+            else 0
+        }
     }
     val activeAdminSupportThread = remember(uiState.activeAdminSupportThreadId, uiState.supportThreads) {
         uiState.activeAdminSupportThreadId?.let { id -> uiState.supportThreads.find { it.userId == id } }
@@ -187,8 +206,15 @@ fun MashyguuApp(
         uiState.newsItems.filter { isAdmin || it.language == "ALL" || it.language == lang.name }
     }
     val latestNews = visibleNews.firstOrNull()
-    val hasUnreadNews = remember(visibleNews, uiState.lastSeenNewsMillis) {
-        latestNews != null && latestNews.createdAtMillis > uiState.lastSeenNewsMillis
+    val unreadNewsCount = remember(visibleNews, uiState.lastSeenNewsMillis) {
+        visibleNews.count { it.createdAtMillis > uiState.lastSeenNewsMillis }
+    }
+    val hasUnreadNews = unreadNewsCount > 0
+
+    val chatBadgeTotal = if (isAdmin) {
+        unreadNewsCount + pendingTopUpCount + adminUnreadSupportCount
+    } else {
+        unreadNewsCount + userUnreadSupportCount
     }
 
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
@@ -230,7 +256,10 @@ fun MashyguuApp(
                         pages = uiState.activePagedPdfPages,
                         isUnlocked = unlocked,
                         onUnlockClick = { viewModel.openPaywallForPdf(openPagedPdf) },
-                        onBack = { viewModel.closePagedPdfReader() }
+                        onBack = { viewModel.closePagedPdfReader() },
+                        onDownloadLegacyPdf = if (openPagedPdf.secureUrl.isNotBlank()) {
+                            { viewModel.openLegacyPdfFallback(openPagedPdf) }
+                        } else null
                     )
                 }
             }
@@ -327,6 +356,7 @@ fun MashyguuApp(
                     activeSupportThread = activeAdminSupportThread,
                     activeSupportMessages = uiState.activeSupportMessages,
                     newsList = uiState.newsItems,
+                    userDirectory = uiState.userDirectory,
                     isPublishingNews = uiState.isPublishingNews,
                     onInspectMedia = { viewModel.inspectMediaUri(it) },
                     onSaveCloudinarySettings = { viewModel.saveCloudinarySettings(it) },
@@ -334,8 +364,8 @@ fun MashyguuApp(
                     onPublishPdf = { pdfUri, imageUri, title, desc, preview, price, freePages, targetLang, adult ->
                         viewModel.publishAdminPdf(pdfUri, imageUri, title, desc, preview, price, freePages, targetLang, adult)
                     },
-                    onPublishVideo = { videoUri, imageUri, title, desc, preview, price, targetLang, adult ->
-                        viewModel.publishAdminVideo(videoUri, imageUri, title, desc, preview, price, targetLang, adult)
+                    onPublishVideo = { videoUri, imageUri, title, desc, preview, price, targetLang, adult, videoFormat ->
+                        viewModel.publishAdminVideo(videoUri, imageUri, title, desc, preview, price, targetLang, adult, videoFormat)
                     },
                     onPublishCourse = { imageUri, title, summary, preview, price, instr, cat, dur, targetLang, adult ->
                         viewModel.publishAdminCourse(imageUri, title, summary, preview, price, instr, cat, dur, targetLang, adult)
@@ -389,18 +419,54 @@ fun MashyguuApp(
                                 contentPadding = contentPad
                             )
 
-                            AppTab.BOOK -> BookLibraryScreen(
+                            AppTab.LIBRARY -> LibraryHubScreen(
+                                selectedSubTab = uiState.librarySubTab,
+                                onSelectSubTab = { viewModel.selectLibrarySubTab(it) },
+                                uiState = uiState,
+                                currentUserId = uiState.userId,
                                 isAdmin = isAdmin,
                                 purchasedIds = purchasedIds,
                                 visibleSharedPdfs = visiblePdfs,
                                 downloadingSharedPdfId = uiState.downloadingSharedPdfId,
                                 onOpenSharedPdf = { viewModel.openSharedPdf(it) },
                                 onDeleteSharedPdf = { viewModel.deleteSharedPdf(it) },
+                                visibleCourses = visibleCourses,
+                                initialSelectedCourse = uiState.pendingTrainingCourse,
+                                onClearInitialCourse = { viewModel.clearPendingTrainingCourse() },
+                                onLockedCourseClick = { viewModel.openPaywallForCourse(it) },
+                                onStartStepTimer = { idx -> viewModel.openTimerAtStep(idx, autoChain = false) },
+                                onStartFullSession = { viewModel.openTimerAtStep(0, autoChain = true) },
+                                onOpenBreathing = { viewModel.openBreathingTimer() },
+                                onToggleDay = { w, d -> viewModel.toggleScheduleDay(w, d) },
+                                onAddMeasurement = { l, g, n -> viewModel.addMeasurement(l, g, n) },
+                                onDeleteMeasurement = { id -> viewModel.deleteMeasurement(id) },
+                                onDeleteCourse = { viewModel.deleteSharedCourse(it) },
+                                recipes = visibleRecipes,
+                                initialSelectedRecipe = uiState.pendingRecipe,
+                                onClearInitialRecipe = { viewModel.clearPendingRecipe() },
+                                onLockedRecipeClick = { viewModel.openPaywallForRecipe(it) },
+                                onDeleteRecipe = { viewModel.deleteRecipe(it) },
+                                longVideos = longVideos,
+                                initialSelectedLongVideo = uiState.pendingLongVideo,
+                                onClearInitialLongVideo = { viewModel.clearPendingLongVideo() },
+                                videoLikesMap = uiState.videoLikesMap,
+                                activeComments = uiState.activeVideoComments,
+                                ensureVideoCached = { v, onProg -> viewModel.ensureVideoCached(v, onProg) },
+                                isVideoCached = { viewModel.isVideoCached(it) },
+                                onLockedVideoClick = { viewModel.openPaywallForVideo(it) },
+                                onDeleteVideo = { viewModel.deleteSharedVideo(it) },
+                                onObserveVideoSocial = { viewModel.observeVideoSocial(it) },
+                                onToggleVideoLike = { vidId ->
+                                    val liked = uiState.videoLikesMap[vidId]?.contains(uiState.userId) == true
+                                    viewModel.toggleVideoLike(vidId, liked)
+                                },
+                                onPostVideoComment = { vidId, text -> viewModel.addVideoComment(vidId, text) },
+                                onDeleteVideoComment = { vidId, cm -> viewModel.deleteVideoComment(vidId, cm) },
                                 contentPadding = contentPad
                             )
 
-                            AppTab.VIDEO -> VideoShortsScreen(
-                                videos = visibleVideos,
+                            AppTab.SHORTS -> VideoShortsScreen(
+                                videos = shortVideos,
                                 currentUserId = uiState.userId,
                                 isAdmin = isAdmin,
                                 isAdult = isAdult,
@@ -419,32 +485,18 @@ fun MashyguuApp(
                                 contentPadding = contentPad
                             )
 
-                            AppTab.TRAINING -> TrainingScreen(
-                                uiState = uiState,
+                            AppTab.CHAT -> ChatHubScreen(
                                 isAdmin = isAdmin,
-                                purchasedIds = purchasedIds,
-                                visibleCourses = visibleCourses,
-                                initialSelectedCourse = uiState.pendingTrainingCourse,
-                                onClearInitialCourse = { viewModel.clearPendingTrainingCourse() },
-                                onLockedCourseClick = { viewModel.openPaywallForCourse(it) },
-                                onStartStepTimer = { idx -> viewModel.openTimerAtStep(idx, autoChain = false) },
-                                onStartFullSession = { viewModel.openTimerAtStep(0, autoChain = true) },
-                                onOpenBreathing = { viewModel.openBreathingTimer() },
-                                onToggleDay = { w, d -> viewModel.toggleScheduleDay(w, d) },
-                                onAddMeasurement = { l, g, n -> viewModel.addMeasurement(l, g, n) },
-                                onDeleteMeasurement = { id -> viewModel.deleteMeasurement(id) },
-                                onDeleteCourse = { viewModel.deleteSharedCourse(it) },
-                                contentPadding = contentPad
-                            )
-
-                            AppTab.RECIPES -> RecipesScreen(
-                                recipes = visibleRecipes,
-                                isAdmin = isAdmin,
-                                purchasedIds = purchasedIds,
-                                initialSelectedRecipe = uiState.pendingRecipe,
-                                onClearInitialRecipe = { viewModel.clearPendingRecipe() },
-                                onLockedRecipeClick = { viewModel.openPaywallForRecipe(it) },
-                                onDeleteRecipe = { viewModel.deleteRecipe(it) },
+                                latestNews = latestNews,
+                                unreadNewsCount = unreadNewsCount,
+                                supportThread = uiState.userSupportThread,
+                                unreadSupportCount = userUnreadSupportCount,
+                                adminPendingReceiptsCount = pendingTopUpCount,
+                                adminUnreadSupportCount = adminUnreadSupportCount,
+                                adminUsersCount = uiState.userDirectory.size,
+                                onOpenNews = { viewModel.openNewsScreen() },
+                                onOpenSupport = { viewModel.openSupportChat() },
+                                onOpenAdminSection = { sec -> viewModel.openAdminStudio(UploadContentType.PDF, initialSection = sec) },
                                 contentPadding = contentPad
                             )
 
@@ -452,19 +504,12 @@ fun MashyguuApp(
                                 uiState = uiState,
                                 userEmail = userEmail,
                                 userDisplayName = userDisplayName,
-                                isAdmin = isAdmin,
                                 balanceKgs = uiState.wallet.balanceKgs,
-                                pendingTopUpCount = adminBadgeCount,
-                                supportAwaitingAdmin = uiState.userSupportThread?.awaitingAdminReply == true,
-                                supportHasNewReply = uiState.userSupportThread?.hasUnreadForUser == true,
-                                hasUnreadNews = hasUnreadNews,
+                                pendingTopUpCount = if (isAdmin) pendingTopUpCount else 0,
                                 onOpenWallet = { viewModel.openWalletSheet() },
-                                onOpenSupport = { viewModel.openSupportChat() },
                                 onOpenPurchased = { viewModel.openPurchasedItems(it) },
-                                onOpenNews = { viewModel.openNewsScreen() },
-                                onOpenAdminStudio = { viewModel.openAdminStudio(UploadContentType.PDF, initialSection = -1) },
-                                onSaveProfile = { name, age, country, region, city, address ->
-                                    viewModel.updateProfile(name, age, country, region, city, address)
+                                onSaveProfile = { name, age, gender, country, region, city, address ->
+                                    viewModel.updateProfile(name, age, gender, country, region, city, address)
                                 },
                                 onLanguageChange = { viewModel.setLanguage(it) },
                                 onThemeChange = { viewModel.setThemeMode(it) },
@@ -477,10 +522,9 @@ fun MashyguuApp(
                         }
                     }
 
-                    // Instagram-style detached floating rounded pill bottom navigation
                     FloatingNavBar(
                         activeTab = uiState.activeTab,
-                        profileBadgeCount = if (isAdmin) adminBadgeCount else if (uiState.userSupportThread?.hasUnreadForUser == true) 1 else 0,
+                        chatBadgeCount = chatBadgeTotal,
                         onSelectTab = navigateToTab,
                         modifier = Modifier.align(Alignment.BottomCenter)
                     )
@@ -488,7 +532,6 @@ fun MashyguuApp(
             }
         }
 
-        // Global Snackbar positioned cleanly above floating nav or bottom bar
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.SupportAgent
@@ -101,6 +102,7 @@ import com.example.data.LocalExtendedStrings
 import com.example.data.LocalNewsStrings
 import com.example.data.LocalSupportStrings
 import com.example.data.LocalV2Strings
+import com.example.data.LocalV3Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.NewsItem
 import com.example.data.PaymentBankItem
@@ -115,10 +117,13 @@ import com.example.data.SupportThreadItem
 import com.example.data.TopUpRequestItem
 import com.example.data.TopUpStatus
 import com.example.data.UploadContentType
+import com.example.data.UserDirectoryItem
+import com.example.data.VideoFormat
 import com.example.ui.components.AdminArticlesSection
 import com.example.ui.components.AdminBanksManagerCard
 import com.example.ui.components.AdminNewsSection
 import com.example.ui.components.AdminRecipesSection
+import com.example.ui.components.AdminUsersSection
 import com.example.ui.components.PillBadge
 import kotlinx.coroutines.launch
 
@@ -132,6 +137,7 @@ private const val SEC_NEWS = 5
 private const val SEC_RECEIPTS_BANKS = 6
 private const val SEC_SUPPORT = 7
 private const val SEC_MANAGE = 8
+private const val SEC_USERS = 9
 
 private data class AdminLauncherCardData(
     val sectionId: Int,
@@ -168,6 +174,7 @@ fun AdminStudioScreen(
     activeSupportThread: SupportThreadItem?,
     activeSupportMessages: List<SupportMessageItem>,
     newsList: List<NewsItem>,
+    userDirectory: List<UserDirectoryItem> = emptyList(),
     isPublishingNews: Boolean,
     onInspectMedia: suspend (Uri) -> Result<SelectedMediaInfo>,
     onSaveCloudinarySettings: (CloudinarySettings) -> Unit,
@@ -191,7 +198,8 @@ fun AdminStudioScreen(
         previewText: String,
         priceKgs: Int,
         language: AppLanguage,
-        isAdult: Boolean
+        isAdult: Boolean,
+        videoFormat: String
     ) -> Unit,
     onPublishCourse: (
         imageUri: Uri?,
@@ -254,12 +262,13 @@ fun AdminStudioScreen(
     val w = LocalWalletStrings.current
     val sp = LocalSupportStrings.current
     val v2 = LocalV2Strings.current
+    val v3 = LocalV3Strings.current
 
     var section by remember(initialSection) { mutableIntStateOf(initialSection) }
     var previewReceiptBase64 by remember { mutableStateOf<String?>(null) }
 
     val pendingReceiptsCount = remember(topUpRequests) { topUpRequests.count { it.status == TopUpStatus.PENDING } }
-    val pendingSupportCount = remember(supportThreads) { supportThreads.count { it.hasUnreadForAdmin || it.awaitingAdminReply } }
+    val pendingSupportCount = remember(supportThreads) { supportThreads.sumOf { if (it.unreadCountForAdmin > 0) it.unreadCountForAdmin else if (it.hasUnreadForAdmin || it.awaitingAdminReply) 1 else 0 } }
     val totalManagedCount = allPdfs.size + allVideos.size + allCourses.size + allRecipes.size + allArticles.size
 
     val handleBack: () -> Unit = {
@@ -283,6 +292,7 @@ fun AdminStudioScreen(
             activeSupportThread.userName.ifBlank { activeSupportThread.userEmail.ifBlank { v2.adminCatSupport } }
         } else v2.adminCatSupport
         SEC_MANAGE -> v2.adminCatManage
+        SEC_USERS -> v3.adminCatUsers
         else -> v2.adminStudioHomeTitle
     }
 
@@ -323,6 +333,7 @@ fun AdminStudioScreen(
                         AdminLauncherCardData(SEC_NEWS, v2.adminCatNews, Icons.Outlined.Campaign, Color(0xFF0891B2)),
                         AdminLauncherCardData(SEC_RECEIPTS_BANKS, v2.adminCatReceiptsBanks, Icons.Outlined.AccountBalance, Color(0xFF16A34A), pendingReceiptsCount),
                         AdminLauncherCardData(SEC_SUPPORT, v2.adminCatSupport, Icons.Outlined.SupportAgent, Color(0xFFEA580C), pendingSupportCount),
+                        AdminLauncherCardData(SEC_USERS, "${v3.adminCatUsers} (${userDirectory.size})", Icons.Outlined.People, Color(0xFF0284C7)),
                         AdminLauncherCardData(SEC_MANAGE, "${v2.adminCatManage} ($totalManagedCount)", Icons.Outlined.Inventory2, Color(0xFF475569))
                     )
                     LazyVerticalGrid(
@@ -538,9 +549,10 @@ fun AdminStudioScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
                                             )
-                                            if (thread.awaitingAdminReply || thread.hasUnreadForAdmin) {
+                                            val thrUnread = if (thread.unreadCountForAdmin > 0) thread.unreadCountForAdmin else if (thread.awaitingAdminReply || thread.hasUnreadForAdmin) 1 else 0
+                                            if (thrUnread > 0) {
                                                 PillBadge(
-                                                    text = sp.adminSupportAwaitingBadge,
+                                                    text = if (thread.unreadCountForAdmin > 0) v3.chatUnreadBadge(thread.unreadCountForAdmin) else sp.adminSupportAwaitingBadge,
                                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                                                 )
@@ -551,6 +563,16 @@ fun AdminStudioScreen(
                                 }
                             }
                         }
+                    }
+                }
+
+                SEC_USERS -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        AdminUsersSection(users = userDirectory)
                     }
                 }
 
@@ -574,7 +596,7 @@ fun AdminStudioScreen(
                     }
                     items(allVideos, key = { "m_vid_${it.id}" }) { v ->
                         AdminManageItemRow(
-                            badge = "VIDEO • ${v.language.shortCode}",
+                            badge = "${if (v.isLongVideo) "LONG" else "SHORT"} • ${v.language.shortCode}",
                             priceBadge = if (v.priceKgs > 0) w.walletPriceBadge(v.priceKgs) else w.walletFreeBadge,
                             isAdult = v.isAdultContent,
                             title = v.title,
@@ -651,7 +673,7 @@ private fun AdminMediaUploadForm(
     onSaveCloudinarySettings: (CloudinarySettings) -> Unit,
     onTestCloudinary: (CloudinarySettings) -> Unit,
     onPublishPdf: (Uri, Uri?, String, String, String, Int, Int, AppLanguage, Boolean) -> Unit,
-    onPublishVideo: (Uri, Uri?, String, String, String, Int, AppLanguage, Boolean) -> Unit,
+    onPublishVideo: (Uri, Uri?, String, String, String, Int, AppLanguage, Boolean, String) -> Unit,
     onPublishCourse: (Uri?, String, String, String, Int, String, String, Int, AppLanguage, Boolean) -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -659,9 +681,11 @@ private fun AdminMediaUploadForm(
     val w = LocalWalletStrings.current
     val sp = LocalSupportStrings.current
     val v2 = LocalV2Strings.current
+    val v3 = LocalV3Strings.current
     val scope = rememberCoroutineScope()
 
     var targetLanguage by remember(defaultLanguage) { mutableStateOf(defaultLanguage) }
+    var videoFormat by remember { mutableStateOf(VideoFormat.SHORTS.wireValue) }
     var isAdult by remember { mutableStateOf(false) }
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
@@ -839,6 +863,21 @@ private fun AdminMediaUploadForm(
                         Text(if (mainFileUri != null) ex.studioFileAttached(mainFileName) else ex.studioPickPdfBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     UploadContentType.VIDEO -> {
+                        Text(v3.videoFormatLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = videoFormat == VideoFormat.SHORTS.wireValue,
+                                onClick = { videoFormat = VideoFormat.SHORTS.wireValue },
+                                label = { Text(v3.videoFormatShorts) },
+                                modifier = Modifier.testTag("admin_video_format_shorts")
+                            )
+                            FilterChip(
+                                selected = videoFormat == VideoFormat.LONG.wireValue,
+                                onClick = { videoFormat = VideoFormat.LONG.wireValue },
+                                label = { Text(v3.videoFormatLong) },
+                                modifier = Modifier.testTag("admin_video_format_long")
+                            )
+                        }
                         OutlinedButton(
                             onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
                             enabled = !isUploading,
@@ -905,7 +944,7 @@ private fun AdminMediaUploadForm(
                             UploadContentType.VIDEO -> {
                                 val f = mainFileUri
                                 if (cleanTitle.isBlank() || f == null) validationError = ex.studioFileRequired
-                                else onPublishVideo(f, imageUri, cleanTitle, description.trim(), previewText.trim(), price, targetLanguage, isAdult)
+                                else onPublishVideo(f, imageUri, cleanTitle, description.trim(), previewText.trim(), price, targetLanguage, isAdult, videoFormat)
                             }
                             UploadContentType.COURSE -> {
                                 if (cleanTitle.isBlank()) validationError = ex.studioFileRequired
@@ -947,7 +986,12 @@ private fun AdminSupportThreadChat(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(messages, key = { it.id }) { msg ->
-                SupportMessageBubble(message = msg, isMine = msg.senderRole == SupportMessageRole.ADMIN)
+                val isMine = msg.senderRole == SupportMessageRole.ADMIN
+                SupportMessageBubble(
+                    message = msg,
+                    isMine = isMine,
+                    isPeerRead = if (isMine) msg.readByUser else msg.readByAdmin
+                )
             }
         }
         Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
