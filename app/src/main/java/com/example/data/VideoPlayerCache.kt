@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit
  */
 @OptIn(UnstableApi::class)
 object VideoPlayerCache {
-    private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L // 256 MB LRU video cache
+    private const val MAX_CACHE_BYTES = 512L * 1024L * 1024L // 512 MB LRU video cache
     private const val PRELOAD_BYTES = 2_621_440L // 2.5 MB head preload for instant start
 
     @Volatile
@@ -53,7 +53,7 @@ object VideoPlayerCache {
                 .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
                 .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
                 .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(45, TimeUnit.SECONDS)
+                .readTimeout(120, TimeUnit.SECONDS)
                 .build()
                 .also { okHttpInstance = it }
         }
@@ -93,10 +93,10 @@ object VideoPlayerCache {
         val appCtx = context.applicationContext
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ if (fastStart) 8_000 else 15_000,
-                /* maxBufferMs = */ if (fastStart) 45_000 else 90_000,
-                /* bufferForPlaybackMs = */ if (fastStart) 600 else 1_200,
-                /* bufferForPlaybackAfterRebufferMs = */ if (fastStart) 1_500 else 2_500
+                /* minBufferMs = */ if (fastStart) 12_000 else 20_000,
+                /* maxBufferMs = */ if (fastStart) 60_000 else 120_000,
+                /* bufferForPlaybackMs = */ if (fastStart) 1_500 else 2_000,
+                /* bufferForPlaybackAfterRebufferMs = */ if (fastStart) 4_000 else 6_000
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
