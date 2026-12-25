@@ -877,7 +877,7 @@ class GoogleDriveRepository(
             var attempt = 0
             var chunkDone = false
             var lastErr: IOException? = null
-            while (attempt < 5 && !chunkDone) {
+            while (attempt < 8 && !chunkDone) {
                 attempt += 1
                 val reqBody = sliceRequestBody(buffer, read, mediaType) { written ->
                     emitStats(minOf(offset + written.toLong(), if (totalSize > 0L) (totalSize - 1L).coerceAtLeast(0L) else offset + written.toLong()))
@@ -893,14 +893,20 @@ class GoogleDriveRepository(
                     client.newCall(putReq).execute().use { resp ->
                         when (resp.code) {
                             308 -> {
-                                val nextFromHeader = parseRangeNextByte(resp.header("Range"))
-                                offset = if (nextFromHeader != null) {
-                                    maxOf(nextFromHeader, endByte + 1L)
+                                // Drive may acknowledge only part of a chunk. Never jump to
+                                // endByte + 1 unless the Range header confirms those bytes;
+                                // otherwise the next request could silently skip video data.
+                                val acknowledgedNext = parseRangeNextByte(resp.header("Range"))
+                                if (acknowledgedNext != null && acknowledgedNext > offset) {
+                                    offset = minOf(acknowledgedNext, totalSize)
+                                    emitStats(offset)
+                                    chunkDone = true
                                 } else {
-                                    endByte + 1L
+                                    // No forward progress: retry the same range instead of
+                                    // advancing and producing a truncated/corrupt upload.
+                                    lastErr = IOException("Google Drive upload жасалган байттарды ырастаган жок.")
+                                    if (attempt < 8) Thread.sleep(minOf(8000L, 1000L * attempt))
                                 }
-                                emitStats(offset)
-                                chunkDone = true
                             }
                             200, 201 -> {
                                 offset = endByte + 1L
@@ -925,7 +931,7 @@ class GoogleDriveRepository(
                             500, 502, 503, 504 -> {
                                 val errBody = resp.body?.string().orEmpty()
                                 lastErr = IOException(formatDriveHttpError(resp.code, errBody))
-                                if (attempt < 5 && totalSize > 0L) {
+                                if (attempt < 8 && totalSize > 0L) {
                                     val (probedOffset, doneJson) = probeResumableOffset(uploadUrl, activeToken, totalSize)
                                     if (doneJson != null) {
                                         offset = totalSize
@@ -939,7 +945,7 @@ class GoogleDriveRepository(
                                     } else {
                                         Thread.sleep(minOf(6000L, 900L * attempt))
                                     }
-                                } else if (attempt < 5) {
+                                } else if (attempt < 8) {
                                     Thread.sleep(minOf(6000L, 900L * attempt))
                                 }
                             }
