@@ -96,13 +96,15 @@ class CloudV5Repository {
                 .map { snap ->
                     snap.toObjects(FsExerciseTimer::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .map { dto ->
+                            val (parsedConfig, parsedSteps) = ExerciseScheduleHelper.parseExercisePayload(dto.stepsJson)
                             ExerciseTimerItem(
                                 id = dto.id,
                                 title = dto.title,
                                 description = dto.description,
                                 priceKgs = dto.priceKgs.toInt().coerceAtLeast(0),
                                 scheduleMode = ExerciseScheduleMode.fromWire(dto.scheduleMode),
-                                steps = ExerciseScheduleHelper.parseSteps(dto.stepsJson),
+                                steps = parsedSteps,
+                                config = parsedConfig,
                                 coverThumbBase64 = dto.coverThumbBase64,
                                 isPermanent = dto.isPermanent,
                                 language = runCatching { AppLanguage.valueOf(dto.language) }.getOrDefault(AppLanguage.KY),
@@ -133,11 +135,12 @@ class CloudV5Repository {
         isPermanent: Boolean,
         language: AppLanguage,
         isAdultContent: Boolean,
-        sortOrder: Int
+        sortOrder: Int,
+        config: ExerciseTimerConfig = ExerciseTimerConfig()
     ): Result<String> = runCatching {
         val uid = auth.currentUser?.uid ?: error("Not signed in")
         val id = if (!existingId.isNullOrBlank()) safeId(existingId) else "ext_${UUID.randomUUID().toString().take(12)}"
-        val stepsJson = ExerciseScheduleHelper.serializeSteps(steps)
+        val stepsJson = ExerciseScheduleHelper.serializeExerciseSteps(steps, config)
         val payload = mutableMapOf<String, Any>(
             "title" to title.trim().ifBlank { "Көнүгүү" }.take(120),
             "description" to description.trim().take(5000),

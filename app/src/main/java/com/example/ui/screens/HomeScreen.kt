@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +50,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +106,7 @@ fun HomeScreen(
     onOpenWallet: () -> Unit,
     onOpenNews: () -> Unit,
     onOpenArticleTarget: (linkedType: String, linkedItemId: String) -> Unit,
+    onArticleOpenChanged: (Boolean) -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val ex = LocalExtendedStrings.current
@@ -112,6 +116,13 @@ fun HomeScreen(
     val greetingName = uiState.prefs.displayName.ifBlank { userDisplayName.ifBlank { ex.homeDefaultName } }
 
     var activeArticle by remember { mutableStateOf<ArticleItem?>(null) }
+
+    LaunchedEffect(activeArticle != null) {
+        onArticleOpenChanged(activeArticle != null)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onArticleOpenChanged(false) }
+    }
 
     activeArticle?.let { article ->
         BackHandler { activeArticle = null }
@@ -141,8 +152,9 @@ fun HomeScreen(
                     .background(MaterialTheme.colorScheme.background)
                     .padding(pad)
                     .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp)
-                    .padding(bottom = 110.dp),
+                    .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 val decoded = bmp

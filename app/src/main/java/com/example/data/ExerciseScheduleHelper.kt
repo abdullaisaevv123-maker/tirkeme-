@@ -122,8 +122,35 @@ object ExerciseScheduleHelper {
         }
     }
 
-    fun serializeSteps(steps: List<TimerStepSpec>): String {
+    fun serializeSteps(steps: List<TimerStepSpec>): String =
+        serializeExerciseSteps(steps, ExerciseTimerConfig())
+
+    fun serializeExerciseSteps(steps: List<TimerStepSpec>, config: ExerciseTimerConfig): String {
         val arr = JSONArray()
+        when (config.timerKind) {
+            ExerciseTimerKind.SETS -> {
+                arr.put(
+                    JSONObject().apply {
+                        put("_meta", ExerciseTimerKind.SETS.wireValue)
+                        put("setsCount", config.setsCount.coerceIn(1, 50))
+                        put("workSec", config.workSec.coerceIn(5, 3600))
+                        put("restSec", config.restSec.coerceIn(0, 3600))
+                    }
+                )
+            }
+            ExerciseTimerKind.BREATHING -> {
+                arr.put(
+                    JSONObject().apply {
+                        put("_meta", ExerciseTimerKind.BREATHING.wireValue)
+                        put("breathTotalMin", config.breathTotalMin.coerceIn(1, 120))
+                        put("inhaleSec", config.inhaleSec.coerceIn(1, 30))
+                        put("holdSec", config.holdSec.coerceIn(0, 30))
+                        put("exhaleSec", config.exhaleSec.coerceIn(1, 30))
+                    }
+                )
+            }
+            ExerciseTimerKind.STEPS -> Unit
+        }
         steps.forEach { step ->
             val obj = JSONObject()
             obj.put("name", step.name.trim().ifBlank { "Кадам" }.take(80))
@@ -134,20 +161,97 @@ object ExerciseScheduleHelper {
         return arr.toString()
     }
 
-    fun parseSteps(json: String): List<TimerStepSpec> {
-        if (json.isBlank()) return emptyList()
+    fun parseSteps(json: String): List<TimerStepSpec> = parseExercisePayload(json).second
+
+    fun parseExercisePayload(json: String): Pair<ExerciseTimerConfig, List<TimerStepSpec>> {
+        if (json.isBlank()) return ExerciseTimerConfig() to emptyList()
         return runCatching {
             val arr = JSONArray(json)
-            buildList {
+            var config = ExerciseTimerConfig()
+            val list = buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
+                    val meta = obj.optString("_meta", "").trim()
+                    if (meta.isNotBlank()) {
+                        config = when (ExerciseTimerKind.fromWire(meta)) {
+                            ExerciseTimerKind.SETS -> ExerciseTimerConfig(
+                                timerKind = ExerciseTimerKind.SETS,
+                                setsCount = obj.optInt("setsCount", 4).coerceIn(1, 50),
+                                workSec = obj.optInt("workSec", 40).coerceIn(5, 3600),
+                                restSec = obj.optInt("restSec", 20).coerceIn(0, 3600)
+                            )
+                            ExerciseTimerKind.BREATHING -> ExerciseTimerConfig(
+                                timerKind = ExerciseTimerKind.BREATHING,
+                                breathTotalMin = obj.optInt("breathTotalMin", 5).coerceIn(1, 120),
+                                inhaleSec = obj.optInt("inhaleSec", 4).coerceIn(1, 30),
+                                holdSec = obj.optInt("holdSec", 4).coerceIn(0, 30),
+                                exhaleSec = obj.optInt("exhaleSec", 6).coerceIn(1, 30)
+                            )
+                            ExerciseTimerKind.STEPS -> ExerciseTimerConfig()
+                        }
+                        continue
+                    }
                     val name = obj.optString("name", "").trim()
                     val sec = obj.optInt("durationSec", 60).coerceIn(5, 7200)
                     val note = obj.optString("note", "").trim()
                     if (name.isNotBlank()) add(TimerStepSpec(name = name, durationSec = sec, note = note))
                 }
             }
-        }.getOrDefault(emptyList())
+            config to list
+        }.getOrDefault(ExerciseTimerConfig() to emptyList())
+    }
+
+    fun buildSetsSteps(setsCount: Int, workSec: Int, restSec: Int): List<TimerStepSpec> {
+        val safeSets = setsCount.coerceIn(1, 50)
+        val safeWork = workSec.coerceIn(5, 3600)
+        val safeRest = restSec.coerceIn(0, 3600)
+        return buildList {
+            for (i in 1..safeSets) {
+                add(
+                    TimerStepSpec(
+                        name = "Подход $i/$safeSets — Работа",
+                        durationSec = safeWork,
+                        note = "Күч топтоп, бир калыпта аткарыңыз"
+                    )
+                )
+                if (i < safeSets && safeRest > 0) {
+                    add(
+                        TimerStepSpec(
+                            name = "Подход $i/$safeSets — Эс алуу",
+                            durationSec = safeRest,
+                            note = "Жай дем алып, булчуңдарды бошотуңуз"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun breathingCycleSec(inhaleSec: Int, holdSec: Int, exhaleSec: Int): Int =
+        (inhaleSec.coerceIn(1, 30) + holdSec.coerceIn(0, 30) + exhaleSec.coerceIn(1, 30)).coerceAtLeast(2)
+
+    fun buildBreathingSteps(totalMin: Int, inhaleSec: Int, holdSec: Int, exhaleSec: Int): List<TimerStepSpec> {
+        val safeIn = inhaleSec.coerceIn(1, 30)
+        val safeHold = holdSec.coerceIn(0, 30)
+        val safeOut = exhaleSec.coerceIn(1, 30)
+        return buildList {
+            add(TimerStepSpec("Дем алуу (киргизүү)", safeIn.coerceAtLeast(5), "$safeIn сек — мурун менен жай дем алыңыз"))
+            if (safeHold > 0) {
+                add(TimerStepSpec("Кармоо", safeHold.coerceAtLeast(5), "$safeHold сек — демди кармап туруңуз"))
+            }
+            add(TimerStepSpec("Чыгаруу", safeOut.coerceAtLeast(5), "$safeOut сек — акырын чыгарыңыз"))
+        }
+    }
+
+    fun formatCompactDuration(totalSec: Int): String {
+        val safe = totalSec.coerceAtLeast(0)
+        val m = safe / 60
+        val s = safe % 60
+        return when {
+            m > 0 && s > 0 -> "$m мүн $s сек"
+            m > 0 -> "$m мүн"
+            else -> "$s сек"
+        }
     }
 
     /**

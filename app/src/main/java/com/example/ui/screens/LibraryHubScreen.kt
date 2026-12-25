@@ -1,9 +1,10 @@
 package com.example.ui.screens
 
 import android.net.Uri
-import android.widget.MediaController
-import android.widget.VideoView
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -81,7 +82,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.example.data.VideoPlayerCache
 import com.example.data.CourseModuleItem
 import com.example.data.ExerciseLogItem
 import com.example.data.ExerciseScheduleMode
@@ -114,7 +127,7 @@ import java.io.File
  * 3. Рецепт (Recipes)
  * 4. Видео (Long-format videos uploaded in chunks, with likes & comments)
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryHubScreen(
     selectedSubTab: LibrarySubTab,
@@ -166,7 +179,7 @@ fun LibraryHubScreen(
     initialSelectedExercise: ExerciseTimerItem? = null,
     onClearInitialExercise: () -> Unit = {},
     onLockedExerciseClick: (ExerciseTimerItem) -> Unit = {},
-    onSaveExercise: (String?, String, String, Int, ExerciseScheduleMode, List<TimerStepSpec>, Uri?, Boolean, com.example.data.AppLanguage, Boolean) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onSaveExercise: (String?, String, String, Int, ExerciseScheduleMode, List<TimerStepSpec>, Uri?, Boolean, com.example.data.AppLanguage, Boolean, com.example.data.ExerciseTimerConfig) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
     onDeleteExercise: (ExerciseTimerItem) -> Unit = {},
     onLogExerciseCompleted: (ExerciseTimerItem, Int, Int) -> Unit = { _, _, _ -> },
     onDeleteExerciseLog: (ExerciseLogItem) -> Unit = {},
@@ -177,6 +190,7 @@ fun LibraryHubScreen(
     onReorderCourseModules: (String, List<CourseModuleItem>) -> Unit = { _, _ -> },
     onDeleteCourseModule: (String, String) -> Unit = { _, _ -> },
     onAdminAddClick: (LibrarySubTab) -> Unit = {},
+    onSubViewOpenChanged: (Boolean) -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val v3 = LocalV3Strings.current
@@ -207,6 +221,15 @@ fun LibraryHubScreen(
         ) {
             isSectionOpen = true
         }
+    }
+
+    // Hide bottom navigation bar completely inside ANY Library section, reader, exercise, recipe, or player!
+    val isAnySubViewOpen = isSectionOpen || playingVideo != null
+    LaunchedEffect(isAnySubViewOpen) {
+        onSubViewOpenChanged(isAnySubViewOpen)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onSubViewOpenChanged(false) }
     }
 
     val sectionTitle = when (selectedSubTab) {
@@ -524,8 +547,8 @@ fun LibraryHubScreen(
         AdminExerciseTimerDialog(
             initialExercise = editingExercise,
             defaultLanguage = uiState.prefs.language,
-            onSave = { exId, title, desc, price, mode, steps, imgUri, isPerm, lang, adult ->
-                onSaveExercise(exId, title, desc, price, mode, steps, imgUri, isPerm, lang, adult)
+            onSave = { exId, title, desc, price, mode, steps, imgUri, isPerm, lang, adult, cfg ->
+                onSaveExercise(exId, title, desc, price, mode, steps, imgUri, isPerm, lang, adult, cfg)
                 showExerciseEditor = false
                 editingExercise = null
             },
@@ -827,7 +850,8 @@ private fun LongVideosListContent(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@OptIn(UnstableApi::class)
 @Composable
 private fun LongVideoPlayerScreen(
     video: SharedVideoItem,
@@ -845,6 +869,8 @@ private fun LongVideoPlayerScreen(
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val s = LocalAppStrings.current
     var cachedFile by remember(video.id) { mutableStateOf<File?>(null) }
     var directStreamUrl by remember(video.id) { mutableStateOf<String?>(null) }
@@ -857,6 +883,14 @@ private fun LongVideoPlayerScreen(
     val playbackUri: Uri? = remember(cachedFile, directStreamUrl) {
         cachedFile?.takeIf { it.exists() }?.let { Uri.fromFile(it) }
             ?: directStreamUrl?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+    }
+
+    val exoPlayer = remember(video.id) {
+        VideoPlayerCache.buildExoPlayer(
+            context = context,
+            repeatOne = false,
+            fastStart = false
+        )
     }
 
     LaunchedEffect(video.id, fallbackToCache) {
@@ -879,6 +913,43 @@ private fun LongVideoPlayerScreen(
         }.onFailure {
             errorMsg = it.localizedMessage ?: "Video load error"
             isBuffering = false
+        }
+    }
+
+    LaunchedEffect(exoPlayer, playbackUri) {
+        if (playbackUri == null) return@LaunchedEffect
+        exoPlayer.setMediaItem(MediaItem.fromUri(playbackUri))
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+    }
+
+    DisposableEffect(exoPlayer, video.id) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (directStreamUrl != null && !fallbackToCache) {
+                    directStreamUrl = null
+                    fallbackToCache = true
+                } else {
+                    errorMsg = error.localizedMessage ?: "Video load error"
+                    isBuffering = false
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                exoPlayer.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(obs)
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
         }
     }
 
@@ -919,35 +990,21 @@ private fun LongVideoPlayerScreen(
                     playbackUri != null -> {
                         AndroidView(
                             factory = { ctx ->
-                                VideoView(ctx).apply {
-                                    val controller = MediaController(ctx)
-                                    controller.setAnchorView(this)
-                                    setMediaController(controller)
-                                    setVideoURI(playbackUri)
-                                    setOnPreparedListener { mp ->
-                                        mp.isLooping = false
-                                        isBuffering = false
-                                        start()
-                                    }
-                                    setOnInfoListener { _, what, _ ->
-                                        when (what) {
-                                            android.media.MediaPlayer.MEDIA_INFO_BUFFERING_START -> isBuffering = true
-                                            android.media.MediaPlayer.MEDIA_INFO_BUFFERING_END,
-                                            android.media.MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> isBuffering = false
-                                        }
-                                        false
-                                    }
-                                    setOnErrorListener { _, _, _ ->
-                                        if (directStreamUrl != null && !fallbackToCache) {
-                                            directStreamUrl = null
-                                            fallbackToCache = true
-                                        } else {
-                                            errorMsg = "Video load error"
-                                            isBuffering = false
-                                        }
-                                        true
-                                    }
+                                PlayerView(ctx).apply {
+                                    player = exoPlayer
+                                    useController = true
+                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    keepScreenOn = true
+                                    setShowRewindButton(true)
+                                    setShowFastForwardButton(true)
+                                    layoutParams = FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
                                 }
+                            },
+                            update = { view ->
+                                if (view.player !== exoPlayer) view.player = exoPlayer
                             },
                             modifier = Modifier.fillMaxSize()
                         )
@@ -967,6 +1024,16 @@ private fun LongVideoPlayerScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 textAlign = TextAlign.Center
                             )
+                            Button(
+                                onClick = {
+                                    errorMsg = null
+                                    fallbackToCache = !fallbackToCache
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("Кайра аракет")
+                            }
                         }
                     }
                     else -> {

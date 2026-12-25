@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -86,9 +87,13 @@ fun MashyguuApp(
     // Multi-step tab back stack + double-back exit timer
     val tabBackStack = remember { mutableStateListOf<AppTab>() }
     var lastBackPressMillis by remember { mutableLongStateOf(0L) }
+    var isHomeArticleOpen by remember { mutableStateOf(false) }
+    var isLibrarySubViewOpen by remember { mutableStateOf(false) }
 
     val navigateToTab: (AppTab) -> Unit = { target ->
         if (target != uiState.activeTab) {
+            isHomeArticleOpen = false
+            isLibrarySubViewOpen = false
             if (target == AppTab.HOME) {
                 tabBackStack.clear()
             } else {
@@ -476,6 +481,7 @@ fun MashyguuApp(
                                 onOpenWallet = { viewModel.openWalletSheet() },
                                 onOpenNews = { viewModel.openNewsScreen() },
                                 onOpenArticleTarget = { t, id -> viewModel.openArticleTarget(t, id) },
+                                onArticleOpenChanged = { isHomeArticleOpen = it },
                                 contentPadding = contentPad
                             )
 
@@ -532,8 +538,8 @@ fun MashyguuApp(
                                 initialSelectedExercise = pendingExerciseTimer,
                                 onClearInitialExercise = { viewModel.clearPendingExerciseTimer() },
                                 onLockedExerciseClick = { viewModel.openPaywallForExercise(it) },
-                                onSaveExercise = { id, t, d, p, m, st, uri, perm, l, ad ->
-                                    viewModel.saveExerciseTimer(id, t, d, p, m, st, uri, perm, l, ad)
+                                onSaveExercise = { id, t, d, p, m, st, uri, perm, l, ad, cfg ->
+                                    viewModel.saveExerciseTimer(id, t, d, p, m, st, uri, perm, l, ad, cfg)
                                 },
                                 onDeleteExercise = { viewModel.deleteExerciseTimer(it) },
                                 onLogExerciseCompleted = { ex, dur, cnt -> viewModel.logExerciseCompletion(ex, dur, cnt) },
@@ -577,6 +583,7 @@ fun MashyguuApp(
                                         LibrarySubTab.EXERCISES -> Unit
                                     }
                                 },
+                                onSubViewOpenChanged = { isLibrarySubViewOpen = it },
                                 contentPadding = contentPad
                             )
 
@@ -676,23 +683,32 @@ fun MashyguuApp(
                         }
                     }
 
-                    FloatingNavBar(
-                        activeTab = if (uiState.activeTab == AppTab.ADMIN) AppTab.CHAT else uiState.activeTab,
-                        isAdmin = false,
-                        chatBadgeCount = chatBadgeTotal,
-                        onSelectTab = navigateToTab,
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    )
+                    val hideBottomNav = (uiState.activeTab == AppTab.HOME && isHomeArticleOpen) ||
+                        (uiState.activeTab == AppTab.LIBRARY && isLibrarySubViewOpen)
+
+                    if (!hideBottomNav) {
+                        FloatingNavBar(
+                            activeTab = if (uiState.activeTab == AppTab.ADMIN) AppTab.CHAT else uiState.activeTab,
+                            isAdmin = false,
+                            chatBadgeCount = chatBadgeTotal,
+                            onSelectTab = navigateToTab,
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
                 }
             }
         }
+
+        val hideSnackNavOffset = isFullScreenOverlay ||
+            (uiState.activeTab == AppTab.HOME && isHomeArticleOpen) ||
+            (uiState.activeTab == AppTab.LIBRARY && isLibrarySubViewOpen)
 
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (isFullScreenOverlay) 14.dp else 86.dp)
+                .padding(bottom = if (hideSnackNavOffset) 14.dp else 86.dp)
         )
 
         uiState.activeGuideModal?.let { topicId ->

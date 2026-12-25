@@ -8,7 +8,9 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Air
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -47,6 +50,7 @@ import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
@@ -106,6 +110,7 @@ import com.example.data.ExerciseLogItem
 import com.example.data.ExerciseScheduleHelper
 import com.example.data.ExerciseScheduleMode
 import com.example.data.ExerciseTimerItem
+import com.example.data.ExerciseTimerKind
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
 import com.example.data.LocalV2Strings
@@ -320,24 +325,42 @@ fun ExerciseTimerHubContent(
     }
 
     if (runningExercise != null) {
-        IntervalExerciseTimerScreen(
-            exercise = runningExercise!!,
-            strings = t,
-            soundEnabledDefault = soundEnabledDefault,
-            vibrationEnabledDefault = vibrationEnabledDefault,
-            onCompleted = { totalSec, stepsCount ->
-                onLogCompleted(runningExercise!!, totalSec, stepsCount)
-            },
-            onOpenHistory = {
-                runningExercise = null
-                detailExercise = null
-                onClearInitialExercise()
-                subTab = 1
-            },
-            onClose = {
-                runningExercise = null
-            }
-        )
+        val activeRun = runningExercise!!
+        if (activeRun.timerKind == ExerciseTimerKind.BREATHING) {
+            GuidedBreathingTimerScreen(
+                exercise = activeRun,
+                strings = t,
+                soundEnabledDefault = soundEnabledDefault,
+                vibrationEnabledDefault = vibrationEnabledDefault,
+                onCompleted = { totalSec, cyclesCount ->
+                    onLogCompleted(activeRun, totalSec, cyclesCount)
+                },
+                onOpenHistory = {
+                    runningExercise = null
+                    detailExercise = null
+                    onClearInitialExercise()
+                    subTab = 1
+                },
+                onClose = { runningExercise = null }
+            )
+        } else {
+            IntervalExerciseTimerScreen(
+                exercise = activeRun,
+                strings = t,
+                soundEnabledDefault = soundEnabledDefault,
+                vibrationEnabledDefault = vibrationEnabledDefault,
+                onCompleted = { totalSec, stepsCount ->
+                    onLogCompleted(activeRun, totalSec, stepsCount)
+                },
+                onOpenHistory = {
+                    runningExercise = null
+                    detailExercise = null
+                    onClearInitialExercise()
+                    subTab = 1
+                },
+                onClose = { runningExercise = null }
+            )
+        }
         return
     }
 
@@ -503,14 +526,41 @@ fun ExerciseTimerHubContent(
                             ExerciseScheduleHelper.checkAvailability(item, logs)
                         }
 
-                        // Compact card showing cleanly just the exercise title + badges (as requested: "бул конугуудо кегел деп эле турат")
+                        val kindAccent = when (item.timerKind) {
+                            ExerciseTimerKind.STEPS -> MaterialTheme.colorScheme.primary
+                            ExerciseTimerKind.SETS -> Color(0xFFEA580C)
+                            ExerciseTimerKind.BREATHING -> Color(0xFF0284C7)
+                        }
+                        val kindLabel = when (item.timerKind) {
+                            ExerciseTimerKind.STEPS -> "Көнүгүү"
+                            ExerciseTimerKind.SETS -> "Подход"
+                            ExerciseTimerKind.BREATHING -> "Дем алуу"
+                        }
+                        val kindIcon = when (item.timerKind) {
+                            ExerciseTimerKind.STEPS -> Icons.Outlined.Timer
+                            ExerciseTimerKind.SETS -> Icons.Outlined.Repeat
+                            ExerciseTimerKind.BREATHING -> Icons.Outlined.Air
+                        }
+                        val kindSummary = when (item.timerKind) {
+                            ExerciseTimerKind.SETS -> {
+                                val cfg = item.config
+                                "${cfg.setsCount} подход • ${ExerciseScheduleHelper.formatCompactDuration(cfg.workSec)} / ${ExerciseScheduleHelper.formatCompactDuration(cfg.restSec)}"
+                            }
+                            ExerciseTimerKind.BREATHING -> {
+                                val cfg = item.config
+                                val pattern = if (cfg.holdSec > 0) "${cfg.inhaleSec}-${cfg.holdSec}-${cfg.exhaleSec} с" else "${cfg.inhaleSec}-${cfg.exhaleSec} с"
+                                "${cfg.breathTotalMin} мүн • $pattern"
+                            }
+                            ExerciseTimerKind.STEPS -> ""
+                        }
+
                         Card(
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = BorderStroke(
                                 1.dp,
                                 if (!availability.canStartToday && unlocked) MaterialTheme.colorScheme.outlineVariant
-                                else MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                else kindAccent.copy(alpha = 0.28f)
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -527,14 +577,14 @@ fun ExerciseTimerHubContent(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (unlocked) MaterialTheme.colorScheme.primaryContainer else Color(0xFFD4AF37).copy(alpha = 0.25f),
+                                    color = if (unlocked) kindAccent.copy(alpha = 0.14f) else Color(0xFFD4AF37).copy(alpha = 0.25f),
                                     modifier = Modifier.size(44.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = if (unlocked) Icons.Outlined.Timer else Icons.Outlined.Lock,
+                                            imageVector = if (unlocked) kindIcon else Icons.Outlined.Lock,
                                             contentDescription = null,
-                                            tint = if (unlocked) MaterialTheme.colorScheme.primary else Color(0xFF8C6B08),
+                                            tint = if (unlocked) kindAccent else Color(0xFF8C6B08),
                                             modifier = Modifier.size(22.dp)
                                         )
                                     }
@@ -547,7 +597,21 @@ fun ExerciseTimerHubContent(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (kindSummary.isNotBlank()) {
+                                        Text(
+                                            text = kindSummary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        PillBadge(
+                                            text = kindLabel,
+                                            containerColor = kindAccent.copy(alpha = 0.13f),
+                                            contentColor = kindAccent
+                                        )
                                         if (!unlocked && item.priceKgs > 0) {
                                             PillBadge(
                                                 text = "${item.priceKgs} ${w.walletCurrency}",
@@ -726,6 +790,21 @@ private fun ExerciseTimerDetailScreen(
 
             // Meta badges
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val modeColor = when (exercise.timerKind) {
+                    ExerciseTimerKind.STEPS -> MaterialTheme.colorScheme.primary
+                    ExerciseTimerKind.SETS -> Color(0xFFEA580C)
+                    ExerciseTimerKind.BREATHING -> Color(0xFF0284C7)
+                }
+                val modeText = when (exercise.timerKind) {
+                    ExerciseTimerKind.STEPS -> "Көнүгүү"
+                    ExerciseTimerKind.SETS -> "${exercise.config.setsCount} подход"
+                    ExerciseTimerKind.BREATHING -> "Дем алуу"
+                }
+                PillBadge(
+                    text = modeText,
+                    containerColor = modeColor.copy(alpha = 0.14f),
+                    contentColor = modeColor
+                )
                 PillBadge(
                     text = if (exercise.scheduleMode == ExerciseScheduleMode.PROGRESSIVE_REST) strings.progressiveRestLabel else strings.dailyLabel,
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -955,7 +1034,13 @@ private fun IntervalExerciseTimerScreen(
                 }
             }
         } else {
-            val primaryColor = MaterialTheme.colorScheme.primary
+            val isSetsMode = exercise.timerKind == ExerciseTimerKind.SETS
+            val isRestStep = isSetsMode && currentStep.name.contains("Эс алуу", ignoreCase = true)
+            val primaryColor = when {
+                isSetsMode && isRestStep -> Color(0xFF0D9488)
+                isSetsMode -> Color(0xFFEA580C)
+                else -> MaterialTheme.colorScheme.primary
+            }
             val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
 
             Column(
@@ -967,15 +1052,25 @@ private fun IntervalExerciseTimerScreen(
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PillBadge(
-                        text = "${currentIdx + 1} / ${steps.size}",
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (isSetsMode) {
+                            PillBadge(
+                                text = if (isRestStep) "ЭС АЛУУ" else "РАБОТА",
+                                containerColor = primaryColor.copy(alpha = 0.16f),
+                                contentColor = primaryColor
+                            )
+                        }
+                        PillBadge(
+                            text = "${currentIdx + 1} / ${steps.size}",
+                            containerColor = primaryColor.copy(alpha = 0.14f),
+                            contentColor = primaryColor
+                        )
+                    }
                     Text(
                         text = currentStep.name,
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.ExtraBold,
+                        color = if (isSetsMode) primaryColor else MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
                     if (currentStep.note.isNotBlank()) {
@@ -1146,6 +1241,343 @@ private fun IntervalExerciseTimerScreen(
                             .fillMaxWidth()
                             .height(54.dp)
                             .testTag("timer_mark_completed_btn")
+                    ) {
+                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Аткарылды деп белгилөө", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GuidedBreathingTimerScreen(
+    exercise: ExerciseTimerItem,
+    strings: ExerciseHubStrings,
+    soundEnabledDefault: Boolean,
+    vibrationEnabledDefault: Boolean,
+    onCompleted: (totalSec: Int, cyclesCompleted: Int) -> Unit,
+    onOpenHistory: () -> Unit,
+    onClose: () -> Unit
+) {
+    BackHandler(onBack = onClose)
+    val context = LocalContext.current
+    val view = LocalView.current
+    val s = LocalAppStrings.current
+
+    val cfg = exercise.config
+    val inhaleSec = cfg.inhaleSec.coerceIn(1, 30)
+    val holdSec = cfg.holdSec.coerceIn(0, 30)
+    val exhaleSec = cfg.exhaleSec.coerceIn(1, 30)
+    val totalGoalSec = (cfg.breathTotalMin.coerceAtLeast(1) * 60)
+
+    // 0 = INHALE, 1 = HOLD, 2 = EXHALE
+    var phase by remember(exercise.id) { mutableIntStateOf(0) }
+    var phaseSecLeft by remember(exercise.id) { mutableIntStateOf(inhaleSec) }
+    var totalSecLeft by remember(exercise.id) { mutableIntStateOf(totalGoalSec) }
+    var cycleCount by remember(exercise.id) { mutableIntStateOf(1) }
+    var isRunning by remember(exercise.id) { mutableStateOf(true) }
+    var isFinished by remember(exercise.id) { mutableStateOf(false) }
+    var soundOn by remember { mutableStateOf(soundEnabledDefault) }
+    var vibOn by remember { mutableStateOf(vibrationEnabledDefault) }
+
+    DisposableEffect(isRunning, isFinished) {
+        view.keepScreenOn = isRunning && !isFinished
+        onDispose { view.keepScreenOn = false }
+    }
+
+    fun cue(finalCue: Boolean) {
+        if (soundOn) {
+            runCatching {
+                val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
+                tg.startTone(if (finalCue) ToneGenerator.TONE_PROP_ACK else ToneGenerator.TONE_PROP_BEEP, if (finalCue) 420 else 140)
+            }
+        }
+        if (vibOn) {
+            runCatching {
+                val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vib?.vibrate(VibrationEffect.createOneShot(if (finalCue) 320L else 90L, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vib?.vibrate(if (finalCue) 320L else 90L)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(isRunning, isFinished) {
+        if (!isRunning || isFinished) return@LaunchedEffect
+        while (isRunning && !isFinished) {
+            delay(1000L)
+            if (totalSecLeft <= 1) {
+                cue(finalCue = true)
+                totalSecLeft = 0
+                phaseSecLeft = 0
+                isRunning = false
+                isFinished = true
+                onCompleted(totalGoalSec, cycleCount)
+                break
+            }
+            totalSecLeft -= 1
+            if (phaseSecLeft > 1) {
+                phaseSecLeft -= 1
+            } else {
+                cue(finalCue = false)
+                when (phase) {
+                    0 -> {
+                        if (holdSec > 0) {
+                            phase = 1
+                            phaseSecLeft = holdSec
+                        } else {
+                            phase = 2
+                            phaseSecLeft = exhaleSec
+                        }
+                    }
+                    1 -> {
+                        phase = 2
+                        phaseSecLeft = exhaleSec
+                    }
+                    else -> {
+                        phase = 0
+                        phaseSecLeft = inhaleSec
+                        cycleCount += 1
+                    }
+                }
+            }
+        }
+    }
+
+    val phaseLabel = when (phase) {
+        0 -> "ДЕМ АЛЫҢЫЗ"
+        1 -> "КАРМАҢЫЗ"
+        else -> "ЧЫГАРЫҢЫЗ"
+    }
+    val phaseSub = when (phase) {
+        0 -> "Мурун менен акырын киргизиңиз"
+        1 -> "Тынч кармап туруңуз"
+        else -> "Ооз менен жай чыгарыңыз"
+    }
+    val phaseColor = when (phase) {
+        0 -> Color(0xFF0284C7) // Sky blue
+        1 -> Color(0xFFD97706) // Calm amber
+        else -> Color(0xFF0D9488) // Deep teal
+    }
+    val targetFraction = when (phase) {
+        0 -> 1.0f
+        1 -> 1.0f
+        else -> 0.46f
+    }
+    val animDurationMs = when (phase) {
+        0 -> (inhaleSec * 1000).coerceAtLeast(300)
+        1 -> 250
+        else -> (exhaleSec * 1000).coerceAtLeast(300)
+    }
+    val circleScale by animateFloatAsState(
+        targetValue = if (isRunning) targetFraction else 0.62f,
+        animationSpec = tween(durationMillis = animDurationMs, easing = FastOutSlowInEasing),
+        label = "breathScale"
+    )
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(exercise.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.back)
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { soundOn = !soundOn }) {
+                        Icon(if (soundOn) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff, contentDescription = null)
+                    }
+                    IconButton(onClick = { vibOn = !vibOn }) {
+                        Icon(
+                            Icons.Outlined.Vibration,
+                            contentDescription = null,
+                            tint = if (vibOn) phaseColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        )
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        if (isFinished) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = Color(0xFF16A34A), modifier = Modifier.size(92.dp))
+                Spacer(Modifier.height(16.dp))
+                Text(strings.doneTitle, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
+                Spacer(Modifier.height(8.dp))
+                Text(strings.doneSub, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(24.dp))
+                Button(
+                    onClick = onOpenHistory,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) { Text(strings.openHistoryBtn, fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onClose,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) { Text(s.close) }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillBadge(
+                            text = "Айлампа $cycleCount",
+                            containerColor = phaseColor.copy(alpha = 0.14f),
+                            contentColor = phaseColor
+                        )
+                        PillBadge(
+                            text = ExerciseScheduleHelper.formatDurationMmSs(totalSecLeft),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = phaseLabel,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = phaseColor
+                    )
+                    Text(
+                        text = phaseSub,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                // Animated Breathing Circle
+                Box(
+                    modifier = Modifier.size(300.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val maxR = size.minDimension / 2f
+                        val activeR = maxR * circleScale
+                        drawCircle(
+                            color = phaseColor.copy(alpha = 0.12f),
+                            radius = (activeR * 1.12f).coerceAtMost(maxR)
+                        )
+                        drawCircle(
+                            color = phaseColor.copy(alpha = 0.24f),
+                            radius = activeR
+                        )
+                        drawCircle(
+                            color = phaseColor,
+                            radius = (activeR * 0.78f).coerceAtLeast(36.dp.toPx())
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "$phaseSecLeft",
+                            style = MaterialTheme.typography.displayLarge.copy(
+                                fontSize = 68.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "сек",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            FilledIconButton(
+                                onClick = { isRunning = !isRunning },
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = phaseColor,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.size(82.dp).testTag("breath_play_pause_btn")
+                            ) {
+                                Icon(
+                                    imageVector = if (isRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (isRunning) "Пауза" else "Баштоо",
+                                    modifier = Modifier.size(42.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(if (isRunning) "Пауза" else "Баштоо", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            FilledIconButton(
+                                onClick = {
+                                    isRunning = false
+                                    phase = 0
+                                    phaseSecLeft = inhaleSec
+                                    totalSecLeft = totalGoalSec
+                                    cycleCount = 1
+                                },
+                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                modifier = Modifier.size(58.dp).testTag("breath_restart_btn")
+                            ) {
+                                Icon(Icons.Outlined.Replay, contentDescription = "Кайра баштоо")
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text("Кайталоо", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            cue(finalCue = true)
+                            isRunning = false
+                            isFinished = true
+                            val elapsed = (totalGoalSec - totalSecLeft).coerceAtLeast(1)
+                            onCompleted(elapsed, cycleCount)
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF16A34A),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("breath_mark_completed_btn")
                     ) {
                         Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(8.dp))

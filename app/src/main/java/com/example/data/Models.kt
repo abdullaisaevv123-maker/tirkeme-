@@ -268,6 +268,31 @@ enum class ExerciseScheduleMode(val wireValue: String) {
     }
 }
 
+enum class ExerciseTimerKind(val wireValue: String) {
+    STEPS("STEPS"),
+    SETS("SETS"),
+    BREATHING("BREATHING");
+
+    companion object {
+        fun fromWire(raw: String?): ExerciseTimerKind = when {
+            raw.equals(SETS.wireValue, ignoreCase = true) -> SETS
+            raw.equals(BREATHING.wireValue, ignoreCase = true) -> BREATHING
+            else -> STEPS
+        }
+    }
+}
+
+data class ExerciseTimerConfig(
+    val timerKind: ExerciseTimerKind = ExerciseTimerKind.STEPS,
+    val setsCount: Int = 0,
+    val workSec: Int = 0,
+    val restSec: Int = 0,
+    val breathTotalMin: Int = 0,
+    val inhaleSec: Int = 0,
+    val holdSec: Int = 0,
+    val exhaleSec: Int = 0
+)
+
 data class TimerStepSpec(
     val name: String = "",
     val durationSec: Int = 60,
@@ -281,6 +306,7 @@ data class ExerciseTimerItem(
     val priceKgs: Int = 0,
     val scheduleMode: ExerciseScheduleMode = ExerciseScheduleMode.DAILY,
     val steps: List<TimerStepSpec> = emptyList(),
+    val config: ExerciseTimerConfig = ExerciseTimerConfig(),
     val coverThumbBase64: String = "",
     val isPermanent: Boolean = false,
     val language: AppLanguage = AppLanguage.KY,
@@ -290,8 +316,22 @@ data class ExerciseTimerItem(
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L
 ) {
+    val timerKind: ExerciseTimerKind
+        get() = config.timerKind
+
     val totalDurationSec: Int
-        get() = steps.sumOf { it.durationSec.coerceAtLeast(0) }
+        get() = when (config.timerKind) {
+            ExerciseTimerKind.BREATHING -> {
+                if (config.breathTotalMin > 0) config.breathTotalMin * 60
+                else steps.sumOf { it.durationSec.coerceAtLeast(0) }
+            }
+            ExerciseTimerKind.SETS -> {
+                if (config.setsCount > 0 && config.workSec > 0) {
+                    config.setsCount * config.workSec + (config.setsCount - 1).coerceAtLeast(0) * config.restSec.coerceAtLeast(0)
+                } else steps.sumOf { it.durationSec.coerceAtLeast(0) }
+            }
+            ExerciseTimerKind.STEPS -> steps.sumOf { it.durationSec.coerceAtLeast(0) }
+        }
 }
 
 data class ExerciseLogItem(

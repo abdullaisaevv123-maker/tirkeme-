@@ -1,15 +1,22 @@
 package com.example.data
 
 import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -30,7 +37,8 @@ data class DriveFileSummary(
  * Multi-Admin Google Drive storage helper:
  * - Parses Drive file/folder IDs from any share link
  * - Creates or reuses an admin-chosen Drive folder via Drive API v3
- * - Performs resumable chunked uploads (handles 1-hour videos, PDFs, Audio)
+ * - Performs high-speed zero-copy 16 MB resumable chunked uploads directly from Android Uri (no slow temp copy!)
+ * - Reuses HTTP/2 pooled connections, reports live MB/s speed, probes Range offset on retries
  * - Grants public reader permission so app users can view/stream directly
  * - Downloads Drive files robustly (including large-file confirm token handling)
  */
@@ -41,9 +49,12 @@ class GoogleDriveRepository(
         OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(25, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .writeTimeout(120, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(180, TimeUnit.SECONDS)
+            .writeTimeout(180, TimeUnit.SECONDS)
             .build()
     }
 
@@ -335,6 +346,227 @@ class GoogleDriveRepository(
      * was deleted, or returns 403/404 under `drive.file`, automatically creates/uses the current
      * account's own folder (or Drive root as last resort) so uploads never stall with folder 403.
      */
+    private val multipartMaxBytes: Long = 50L * 1024L * 1024L
+
+    private fun buildDriveMetadataJson(
+        displayName: String,
+        safeMime: String,
+        folderId: String?
+    ): JSONObject = JSONObject().apply {
+        put("name", displayName.trim().ifBlank { "media" }.take(120))
+        put("mimeType", safeMime)
+        if (!folderId.isNullOrBlank() && !folderId.trim().equals("root", ignoreCase = true)) {
+            put("parents", JSONArray().put(folderId.trim()))
+        }
+        put(
+            "appProperties",
+            JSONObject().apply {
+                put("app", "ChempionMen")
+                put("mediaType", safeMime.substringBefore('/'))
+            }
+        )
+    }
+
+    /**
+     * Single-shot multipart/related upload (exact fast path from the web uploader).
+     * Eliminates resumable init + Location + 308 round-trips for files up to 50 MB
+     * and emits smooth live byte-by-byte progress & speed every ~120 ms.
+     */
+    private suspend fun executeMultipartUpload(
+        accessToken: String,
+        displayName: String,
+        safeMime: String,
+        totalSize: Long,
+        folderId: String?,
+        openStream: () -> java.io.InputStream,
+        onTokenRefresh: (suspend () -> String?)?,
+        onStats: (progress: Float, bytesSent: Long, totalBytes: Long, speedBytesPerSec: Double) -> Unit
+    ): Result<DriveFileSummary> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(totalSize > 0L) { "Файл бош же өлчөмү аныкталган жок." }
+            val metaJson = buildDriveMetadataJson(displayName, safeMime, folderId).toString()
+            val boundary = "ChempionMen_${System.nanoTime()}"
+            val partHeader = (
+                "--$boundary\r\n" +
+                    "Content-Type: application/json; charset=UTF-8\r\n\r\n" +
+                    metaJson + "\r\n" +
+                    "--$boundary\r\n" +
+                    "Content-Type: $safeMime\r\n\r\n"
+                ).toByteArray(Charsets.UTF_8)
+            val partFooter = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+            val exactBodyLength = partHeader.size.toLong() + totalSize + partFooter.size.toLong()
+            val multipartMediaType = "multipart/related; boundary=$boundary".toMediaType()
+            val uploadUrl =
+                "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,webViewLink,webContentLink,createdTime,parents"
+
+            var activeToken = accessToken
+            var refreshed = false
+            var createdJson: JSONObject? = null
+            val startedAtNanos = System.nanoTime()
+
+            repeat(2) {
+                val requestBody = object : RequestBody() {
+                    override fun contentType(): MediaType = multipartMediaType
+                    override fun contentLength(): Long = exactBodyLength
+                    override fun writeTo(sink: BufferedSink) {
+                        sink.write(partHeader)
+                        val buf = ByteArray(128 * 1024)
+                        var sent = 0L
+                        var lastEmitMs = 0L
+                        openStream().use { input ->
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                sink.write(buf, 0, read)
+                                sent += read
+                                val nowMs = System.currentTimeMillis()
+                                if (nowMs - lastEmitMs >= 120L || sent >= totalSize) {
+                                    lastEmitMs = nowMs
+                                    val elapsedSec = ((System.nanoTime() - startedAtNanos).coerceAtLeast(1L)) / 1_000_000_000.0
+                                    val prog = (sent.toFloat() / totalSize.toFloat()).coerceIn(0f, 0.99f)
+                                    onStats(prog, sent, totalSize, sent.toDouble() / elapsedSec)
+                                }
+                            }
+                        }
+                        sink.write(partFooter)
+                        sink.flush()
+                    }
+                }
+
+                val req = Request.Builder()
+                    .url(uploadUrl)
+                    .header("Authorization", "Bearer $activeToken")
+                    .post(requestBody)
+                    .build()
+
+                val parsed = client.newCall(req).execute().use { resp ->
+                    if ((resp.code == 401 || resp.code == 403) && !refreshed && onTokenRefresh != null) {
+                        val nextTok = onTokenRefresh()
+                        if (!nextTok.isNullOrBlank()) {
+                            refreshed = true
+                            activeToken = nextTok
+                            return@use null
+                        }
+                    }
+                    val bodyStr = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        throw IOException(formatDriveHttpError(resp.code, bodyStr))
+                    }
+                    JSONObject(bodyStr)
+                }
+                if (parsed != null) {
+                    createdJson = parsed
+                    return@repeat
+                }
+            }
+
+            val obj = createdJson ?: throw IOException("Drive multipart upload did not finalize")
+            val elapsedSec = ((System.nanoTime() - startedAtNanos).coerceAtLeast(1L)) / 1_000_000_000.0
+            onStats(1f, totalSize, totalSize, totalSize.toDouble() / elapsedSec)
+            val fileId = obj.getString("id")
+            makeFilePublicReadable(activeToken, fileId)
+            DriveFileSummary(
+                id = fileId,
+                name = obj.optString("name", displayName),
+                mimeType = obj.optString("mimeType", safeMime),
+                sizeBytes = obj.optLong("size", totalSize),
+                webViewLink = obj.optString("webViewLink", buildPreviewUrl(fileId))
+            )
+        }
+    }
+
+    private suspend fun uploadUriFast(
+        accessToken: String,
+        uri: Uri,
+        knownSizeBytes: Long,
+        mimeType: String,
+        displayName: String,
+        folderId: String?,
+        onTokenRefresh: (suspend () -> String?)?,
+        onStats: (progress: Float, bytesSent: Long, totalBytes: Long, speedBytesPerSec: Double) -> Unit
+    ): Result<DriveFileSummary> {
+        val safeMime = mimeType.trim().ifBlank { "application/octet-stream" }
+        val totalSize = resolveUriLength(uri, knownSizeBytes)
+        if (totalSize in 1L..multipartMaxBytes) {
+            val multiRes = executeMultipartUpload(
+                accessToken = accessToken,
+                displayName = displayName,
+                safeMime = safeMime,
+                totalSize = totalSize,
+                folderId = folderId,
+                openStream = {
+                    context.contentResolver.openInputStream(uri)
+                        ?: throw IOException("Файлды окуп болгон жок.")
+                },
+                onTokenRefresh = onTokenRefresh,
+                onStats = onStats
+            )
+            if (multiRes.isSuccess) return multiRes
+            val msg = multiRes.exceptionOrNull()?.message.orEmpty()
+            // Do not silently retry resumable on permission/folder errors; let caller recover folder first
+            if (msg.contains("403") || msg.contains("404") ||
+                msg.contains("insufficientFilePermissions", ignoreCase = true) ||
+                msg.contains("notFound", ignoreCase = true) ||
+                msg.contains("appNotAuthorizedToFile", ignoreCase = true)
+            ) {
+                return multiRes
+            }
+        }
+        return uploadUriResumable(
+            accessToken = accessToken,
+            uri = uri,
+            knownSizeBytes = knownSizeBytes,
+            mimeType = safeMime,
+            displayName = displayName,
+            folderId = folderId,
+            onTokenRefresh = onTokenRefresh,
+            onStats = onStats
+        )
+    }
+
+    private suspend fun uploadFileFast(
+        accessToken: String,
+        file: File,
+        mimeType: String,
+        displayName: String,
+        folderId: String?,
+        onTokenRefresh: (suspend () -> String?)?,
+        onProgress: (Float) -> Unit
+    ): Result<DriveFileSummary> {
+        val safeMime = mimeType.trim().ifBlank { "application/octet-stream" }
+        val totalSize = file.length()
+        if (file.exists() && totalSize in 1L..multipartMaxBytes) {
+            val multiRes = executeMultipartUpload(
+                accessToken = accessToken,
+                displayName = displayName.ifBlank { file.name },
+                safeMime = safeMime,
+                totalSize = totalSize,
+                folderId = folderId,
+                openStream = { FileInputStream(file) },
+                onTokenRefresh = onTokenRefresh,
+                onStats = { prog, _, _, _ -> onProgress(prog) }
+            )
+            if (multiRes.isSuccess) return multiRes
+            val msg = multiRes.exceptionOrNull()?.message.orEmpty()
+            if (msg.contains("403") || msg.contains("404") ||
+                msg.contains("insufficientFilePermissions", ignoreCase = true) ||
+                msg.contains("notFound", ignoreCase = true) ||
+                msg.contains("appNotAuthorizedToFile", ignoreCase = true)
+            ) {
+                return multiRes
+            }
+        }
+        return uploadFileResumable(
+            accessToken = accessToken,
+            file = file,
+            mimeType = safeMime,
+            displayName = displayName,
+            folderId = folderId,
+            onTokenRefresh = onTokenRefresh,
+            onProgress = onProgress
+        )
+    }
+
     suspend fun uploadWithFolderRecovery(
         accessToken: String,
         file: File,
@@ -358,7 +590,7 @@ class GoogleDriveRepository(
             } else null
         }
 
-        val firstAttempt = uploadFileResumable(
+        val firstAttempt = uploadFileFast(
             accessToken = accessToken,
             file = file,
             mimeType = mimeType,
@@ -383,7 +615,7 @@ class GoogleDriveRepository(
         val recoveredFolder = ensureFolder(accessToken, fallbackFolderName).getOrNull()
         if (recoveredFolder != null && recoveredFolder.id != initialFolderId) {
             onFolderRecovered(recoveredFolder)
-            val retryInNewFolder = uploadFileResumable(
+            val retryInNewFolder = uploadFileFast(
                 accessToken = accessToken,
                 file = file,
                 mimeType = mimeType,
@@ -396,7 +628,7 @@ class GoogleDriveRepository(
         }
 
         // Last resort: upload directly to current account's Drive root (no parents restriction)
-        uploadFileResumable(
+        uploadFileFast(
             accessToken = accessToken,
             file = file,
             mimeType = mimeType,
@@ -404,6 +636,85 @@ class GoogleDriveRepository(
             folderId = null,
             onTokenRefresh = onTokenRefresh,
             onProgress = onProgress
+        )
+    }
+
+    /**
+     * Hybrid ultra-fast upload directly from an Android content [uri]:
+     * - Files <= 50 MB: single-shot multipart/related (instantaneous, 1 round-trip!)
+     * - Files > 50 MB: zero-copy 16 MB resumable chunks with live byte-by-byte MB/s progress
+     * Automatically recovers if the saved folder belongs to another account or returns 403/404.
+     */
+    suspend fun uploadUriWithFolderRecovery(
+        accessToken: String,
+        uri: Uri,
+        knownSizeBytes: Long,
+        mimeType: String,
+        displayName: String,
+        savedFolderId: String?,
+        fallbackFolderName: String = "ChempionMen",
+        onFolderRecovered: (DriveFileSummary) -> Unit = {},
+        onTokenRefresh: (suspend () -> String?)? = null,
+        onStats: (progress: Float, bytesSent: Long, totalBytes: Long, speedBytesPerSec: Double) -> Unit = { _, _, _, _ -> }
+    ): Result<DriveFileSummary> = withContext(Dispatchers.IO) {
+        val cleanSaved = savedFolderId?.trim()?.takeIf { it.isNotBlank() }
+        val initialFolderId = if (cleanSaved != null) {
+            cleanSaved
+        } else {
+            val ensured = ensureFolder(accessToken, fallbackFolderName).getOrNull()
+            if (ensured != null) {
+                onFolderRecovered(ensured)
+                ensured.id
+            } else null
+        }
+
+        val firstAttempt = uploadUriFast(
+            accessToken = accessToken,
+            uri = uri,
+            knownSizeBytes = knownSizeBytes,
+            mimeType = mimeType,
+            displayName = displayName,
+            folderId = initialFolderId,
+            onTokenRefresh = onTokenRefresh,
+            onStats = onStats
+        )
+        if (firstAttempt.isSuccess) return@withContext firstAttempt
+
+        val errMsg = firstAttempt.exceptionOrNull()?.message.orEmpty()
+        val isFolderIssue = initialFolderId != null && (
+            errMsg.contains("403") ||
+                errMsg.contains("404") ||
+                errMsg.contains("insufficientFilePermissions", ignoreCase = true) ||
+                errMsg.contains("notFound", ignoreCase = true) ||
+                errMsg.contains("appNotAuthorizedToFile", ignoreCase = true)
+            )
+        if (!isFolderIssue) return@withContext firstAttempt
+
+        val recoveredFolder = ensureFolder(accessToken, fallbackFolderName).getOrNull()
+        if (recoveredFolder != null && recoveredFolder.id != initialFolderId) {
+            onFolderRecovered(recoveredFolder)
+            val retryInNewFolder = uploadUriFast(
+                accessToken = accessToken,
+                uri = uri,
+                knownSizeBytes = knownSizeBytes,
+                mimeType = mimeType,
+                displayName = displayName,
+                folderId = recoveredFolder.id,
+                onTokenRefresh = onTokenRefresh,
+                onStats = onStats
+            )
+            if (retryInNewFolder.isSuccess) return@withContext retryInNewFolder
+        }
+
+        uploadUriFast(
+            accessToken = accessToken,
+            uri = uri,
+            knownSizeBytes = knownSizeBytes,
+            mimeType = mimeType,
+            displayName = displayName,
+            folderId = null,
+            onTokenRefresh = onTokenRefresh,
+            onStats = onStats
         )
     }
 
@@ -418,7 +729,6 @@ class GoogleDriveRepository(
 
     /**
      * Queries Google Drive for the current committed byte offset of an interrupted resumable upload.
-     * Returns pair(nextByteOffset, finalizedJsonIfDone).
      */
     private fun probeResumableOffset(
         uploadUrl: String,
@@ -442,10 +752,394 @@ class GoogleDriveRepository(
         }.getOrDefault(null to null)
     }
 
+    private fun sliceRequestBody(
+        buffer: ByteArray,
+        length: Int,
+        mediaType: MediaType,
+        onBytesWritten: (Int) -> Unit = {}
+    ): RequestBody = object : RequestBody() {
+        override fun contentType(): MediaType = mediaType
+        override fun contentLength(): Long = length.toLong()
+        override fun writeTo(sink: BufferedSink) {
+            val step = 128 * 1024
+            var pos = 0
+            var lastEmitMs = 0L
+            while (pos < length) {
+                val writeLen = minOf(step, length - pos)
+                sink.write(buffer, pos, writeLen)
+                pos += writeLen
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastEmitMs >= 120L || pos >= length) {
+                    lastEmitMs = nowMs
+                    onBytesWritten(pos)
+                }
+            }
+        }
+    }
+
+    private fun resolveUriLength(uri: Uri, hint: Long): Long {
+        if (hint > 0L) return hint
+        runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                if (afd.length > 0L) return afd.length
+            }
+        }
+        return -1L
+    }
+
+    private suspend fun initiateResumableSession(
+        accessToken: String,
+        displayName: String,
+        safeMime: String,
+        totalSize: Long,
+        folderId: String?,
+        onTokenRefresh: (suspend () -> String?)?
+    ): Pair<String, String> {
+        var activeToken = accessToken
+        var refreshed = false
+        val meta = JSONObject().apply {
+            put("name", displayName.trim().ifBlank { "media" }.take(120))
+            put("mimeType", safeMime)
+            if (!folderId.isNullOrBlank() && !folderId.trim().equals("root", ignoreCase = true)) {
+                put("parents", JSONArray().put(folderId.trim()))
+            }
+            put(
+                "appProperties",
+                JSONObject().apply {
+                    put("app", "ChempionMen")
+                    put("mediaType", safeMime.substringBefore('/'))
+                }
+            )
+        }
+        repeat(2) {
+            val initReq = Request.Builder()
+                .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size,webViewLink,webContentLink,createdTime,parents")
+                .header("Authorization", "Bearer $activeToken")
+                .header("Content-Type", "application/json; charset=UTF-8")
+                .header("X-Upload-Content-Type", safeMime)
+                .apply {
+                    if (totalSize > 0L) header("X-Upload-Content-Length", totalSize.toString())
+                }
+                .post(meta.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
+                .build()
+            val location = client.newCall(initReq).execute().use { resp ->
+                if ((resp.code == 401 || resp.code == 403) && !refreshed && onTokenRefresh != null) {
+                    val nextTok = onTokenRefresh()
+                    if (!nextTok.isNullOrBlank()) {
+                        refreshed = true
+                        activeToken = nextTok
+                        return@use null
+                    }
+                }
+                if (!resp.isSuccessful) {
+                    val err = resp.body?.string().orEmpty()
+                    throw IOException(formatDriveHttpError(resp.code, err))
+                }
+                resp.header("Location") ?: throw IOException("Drive missing resumable Location header")
+            }
+            if (location != null) return activeToken to location
+        }
+        throw IOException("Drive missing resumable Location header")
+    }
+
+    private suspend fun sendResumableChunked(
+        initialToken: String,
+        uploadUrl: String,
+        safeMime: String,
+        totalSize: Long,
+        readChunkAt: (offset: Long, buffer: ByteArray, maxLen: Int) -> Int,
+        onTokenRefresh: (suspend () -> String?)?,
+        onStats: (progress: Float, bytesSent: Long, totalBytes: Long, speedBytesPerSec: Double) -> Unit
+    ): Pair<String, JSONObject> {
+        val chunkSize = 16 * 1024 * 1024 // 16 MB = 64 x 256 KB (fast throughput, minimal round-trips!)
+        val buffer = ByteArray(chunkSize)
+        val mediaType = safeMime.toMediaType()
+        var activeToken = initialToken
+        var offset = 0L
+        var createdJson: JSONObject? = null
+        var refreshedOnChunk = false
+        val startedAtNanos = System.nanoTime()
+
+        fun emitStats(sent: Long) {
+            val elapsedSec = ((System.nanoTime() - startedAtNanos).coerceAtLeast(1L)) / 1_000_000_000.0
+            val speed = sent.toDouble() / elapsedSec
+            val prog = if (totalSize > 0L) (sent.toFloat() / totalSize.toFloat()).coerceIn(0f, 0.99f) else 0f
+            onStats(prog, sent, totalSize, speed)
+        }
+
+        while (totalSize <= 0L || offset < totalSize) {
+            val toRead = if (totalSize > 0L) minOf(chunkSize.toLong(), totalSize - offset).toInt() else chunkSize
+            val read = readChunkAt(offset, buffer, toRead)
+            if (read <= 0) break
+            val endByte = offset + read - 1L
+            val contentRangeTotal = if (totalSize > 0L) totalSize.toString() else "*"
+
+            var attempt = 0
+            var chunkDone = false
+            var lastErr: IOException? = null
+            while (attempt < 5 && !chunkDone) {
+                attempt += 1
+                val reqBody = sliceRequestBody(buffer, read, mediaType) { written ->
+                    emitStats(minOf(offset + written.toLong(), if (totalSize > 0L) (totalSize - 1L).coerceAtLeast(0L) else offset + written.toLong()))
+                }
+                val putReq = Request.Builder()
+                    .url(uploadUrl)
+                    .header("Authorization", "Bearer $activeToken")
+                    .header("Content-Type", safeMime)
+                    .header("Content-Range", "bytes $offset-$endByte/$contentRangeTotal")
+                    .put(reqBody)
+                    .build()
+                try {
+                    client.newCall(putReq).execute().use { resp ->
+                        when (resp.code) {
+                            308 -> {
+                                val nextFromHeader = parseRangeNextByte(resp.header("Range"))
+                                offset = if (nextFromHeader != null) {
+                                    maxOf(nextFromHeader, endByte + 1L)
+                                } else {
+                                    endByte + 1L
+                                }
+                                emitStats(offset)
+                                chunkDone = true
+                            }
+                            200, 201 -> {
+                                offset = endByte + 1L
+                                createdJson = JSONObject(resp.body?.string().orEmpty())
+                                val elapsedSec = ((System.nanoTime() - startedAtNanos).coerceAtLeast(1L)) / 1_000_000_000.0
+                                onStats(1f, offset, maxOf(totalSize, offset), offset.toDouble() / elapsedSec)
+                                chunkDone = true
+                            }
+                            401, 403 -> {
+                                val errBody = resp.body?.string().orEmpty()
+                                if (!refreshedOnChunk && onTokenRefresh != null) {
+                                    val nextTok = onTokenRefresh()
+                                    if (!nextTok.isNullOrBlank()) {
+                                        refreshedOnChunk = true
+                                        activeToken = nextTok
+                                        lastErr = IOException(formatDriveHttpError(resp.code, errBody))
+                                        return@use
+                                    }
+                                }
+                                throw IOException(formatDriveHttpError(resp.code, errBody))
+                            }
+                            500, 502, 503, 504 -> {
+                                val errBody = resp.body?.string().orEmpty()
+                                lastErr = IOException(formatDriveHttpError(resp.code, errBody))
+                                if (attempt < 5 && totalSize > 0L) {
+                                    val (probedOffset, doneJson) = probeResumableOffset(uploadUrl, activeToken, totalSize)
+                                    if (doneJson != null) {
+                                        offset = totalSize
+                                        createdJson = doneJson
+                                        onStats(1f, totalSize, totalSize, 0.0)
+                                        chunkDone = true
+                                    } else if (probedOffset != null && probedOffset > offset) {
+                                        offset = probedOffset
+                                        emitStats(offset)
+                                        chunkDone = true
+                                    } else {
+                                        Thread.sleep(minOf(6000L, 900L * attempt))
+                                    }
+                                } else if (attempt < 5) {
+                                    Thread.sleep(minOf(6000L, 900L * attempt))
+                                }
+                            }
+                            else -> {
+                                val err = resp.body?.string().orEmpty()
+                                throw IOException(formatDriveHttpError(resp.code, err))
+                            }
+                        }
+                    }
+                } catch (io: IOException) {
+                    lastErr = io
+                    val msg = io.message.orEmpty()
+                    if (attempt < 5 && !msg.contains("401") && !msg.contains("403") && !msg.contains("404")) {
+                        if (totalSize > 0L) {
+                            val (probedOffset, doneJson) = probeResumableOffset(uploadUrl, activeToken, totalSize)
+                            if (doneJson != null) {
+                                offset = totalSize
+                                createdJson = doneJson
+                                onStats(1f, totalSize, totalSize, 0.0)
+                                chunkDone = true
+                                continue
+                            } else if (probedOffset != null && probedOffset > offset) {
+                                offset = probedOffset
+                                emitStats(offset)
+                                chunkDone = true
+                                continue
+                            }
+                        }
+                        Thread.sleep(minOf(6000L, 1000L * attempt))
+                    } else {
+                        throw io
+                    }
+                }
+            }
+            if (!chunkDone) throw (lastErr ?: IOException("Drive upload failed"))
+        }
+
+        val obj = createdJson ?: throw IOException("Drive upload did not finalize")
+        return activeToken to obj
+    }
+
     /**
-     * Resumable chunked upload to Google Drive using 8 MB chunks (matching the proven web uploader).
-     * Sends Authorization & Content-Type on every chunk PUT, probes offset on retry, refreshes expired
-     * tokens if [onTokenRefresh] is supplied, and shares the uploaded file as anyone/reader.
+     * Zero-copy direct [Uri] resumable upload (uses FileChannel seek when available, skips temp file copy!).
+     */
+    suspend fun uploadUriResumable(
+        accessToken: String,
+        uri: Uri,
+        knownSizeBytes: Long,
+        mimeType: String,
+        displayName: String,
+        folderId: String?,
+        onTokenRefresh: (suspend () -> String?)? = null,
+        onStats: (progress: Float, bytesSent: Long, totalBytes: Long, speedBytesPerSec: Double) -> Unit = { _, _, _, _ -> }
+    ): Result<DriveFileSummary> = withContext(Dispatchers.IO) {
+        runCatching {
+            val safeMime = mimeType.trim().ifBlank { "application/octet-stream" }
+            val totalSize = resolveUriLength(uri, knownSizeBytes)
+            val (activeTokenInit, uploadUrl) = initiateResumableSession(
+                accessToken = accessToken,
+                displayName = displayName,
+                safeMime = safeMime,
+                totalSize = totalSize,
+                folderId = folderId,
+                onTokenRefresh = onTokenRefresh
+            )
+
+            // Try fast seekable FileDescriptor + FileChannel first
+            val afd = runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r") }.getOrNull()
+            val (finalToken, obj) = if (afd != null) {
+                afd.use { descriptor ->
+                    val realTotal = if (totalSize > 0L) totalSize else descriptor.length
+                    val startOffset = descriptor.startOffset
+                    FileInputStream(descriptor.fileDescriptor).use { fis ->
+                        val channel = fis.channel
+                        val isSeekable = runCatching {
+                            channel.position(startOffset)
+                            true
+                        }.getOrDefault(false)
+
+                        if (isSeekable && realTotal > 0L) {
+                            sendResumableChunked(
+                                initialToken = activeTokenInit,
+                                uploadUrl = uploadUrl,
+                                safeMime = safeMime,
+                                totalSize = realTotal,
+                                readChunkAt = { off, buf, maxLen ->
+                                    channel.position(startOffset + off)
+                                    var filled = 0
+                                    while (filled < maxLen) {
+                                        val r = fis.read(buf, filled, maxLen - filled)
+                                        if (r <= 0) break
+                                        filled += r
+                                    }
+                                    filled
+                                },
+                                onTokenRefresh = onTokenRefresh,
+                                onStats = onStats
+                            )
+                        } else {
+                            // Sequential stream reader fallback (re-opens stream only if offset moves backwards)
+                            var streamPos = 0L
+                            var curStream = context.contentResolver.openInputStream(uri)
+                                ?: throw IOException("Файлды окуп болгон жок.")
+                            try {
+                                sendResumableChunked(
+                                    initialToken = activeTokenInit,
+                                    uploadUrl = uploadUrl,
+                                    safeMime = safeMime,
+                                    totalSize = realTotal,
+                                    readChunkAt = { off, buf, maxLen ->
+                                        if (off < streamPos) {
+                                            curStream.close()
+                                            curStream = context.contentResolver.openInputStream(uri)
+                                                ?: throw IOException("Файлды кайра ачып болгон жок.")
+                                            streamPos = 0L
+                                        }
+                                        while (streamPos < off) {
+                                            val skipped = curStream.skip(off - streamPos)
+                                            if (skipped <= 0L) {
+                                                if (curStream.read() == -1) break
+                                                streamPos += 1L
+                                            } else {
+                                                streamPos += skipped
+                                            }
+                                        }
+                                        var filled = 0
+                                        while (filled < maxLen) {
+                                            val r = curStream.read(buf, filled, maxLen - filled)
+                                            if (r <= 0) break
+                                            filled += r
+                                        }
+                                        streamPos += filled
+                                        filled
+                                    },
+                                    onTokenRefresh = onTokenRefresh,
+                                    onStats = onStats
+                                )
+                            } finally {
+                                runCatching { curStream.close() }
+                            }
+                        }
+                    }
+                }
+            } else {
+                var streamPos = 0L
+                var curStream = context.contentResolver.openInputStream(uri)
+                    ?: throw IOException("Файлды окуп болгон жок.")
+                try {
+                    sendResumableChunked(
+                        initialToken = activeTokenInit,
+                        uploadUrl = uploadUrl,
+                        safeMime = safeMime,
+                        totalSize = totalSize,
+                        readChunkAt = { off, buf, maxLen ->
+                            if (off < streamPos) {
+                                curStream.close()
+                                curStream = context.contentResolver.openInputStream(uri)
+                                    ?: throw IOException("Файлды кайра ачып болгон жок.")
+                                streamPos = 0L
+                            }
+                            while (streamPos < off) {
+                                val skipped = curStream.skip(off - streamPos)
+                                if (skipped <= 0L) {
+                                    if (curStream.read() == -1) break
+                                    streamPos += 1L
+                                } else {
+                                    streamPos += skipped
+                                }
+                            }
+                            var filled = 0
+                            while (filled < maxLen) {
+                                val r = curStream.read(buf, filled, maxLen - filled)
+                                if (r <= 0) break
+                                filled += r
+                            }
+                            streamPos += filled
+                            filled
+                        },
+                        onTokenRefresh = onTokenRefresh,
+                        onStats = onStats
+                    )
+                } finally {
+                    runCatching { curStream.close() }
+                }
+            }
+
+            val fileId = obj.getString("id")
+            makeFilePublicReadable(finalToken, fileId)
+            DriveFileSummary(
+                id = fileId,
+                name = obj.optString("name", displayName),
+                mimeType = obj.optString("mimeType", safeMime),
+                sizeBytes = obj.optLong("size", maxOf(totalSize, 0L)),
+                webViewLink = obj.optString("webViewLink", buildPreviewUrl(fileId))
+            )
+        }
+    }
+
+    /**
+     * Resumable chunked upload to Google Drive from a local [File] using 16 MB full-fill chunks.
      */
     suspend fun uploadFileResumable(
         accessToken: String,
@@ -460,177 +1154,38 @@ class GoogleDriveRepository(
             require(file.exists() && file.length() > 0L) { "Файл бош же окулган жок." }
             val safeMime = mimeType.trim().ifBlank { "application/octet-stream" }
             val totalSize = file.length()
-            var activeToken = accessToken
-            var refreshedOnInit = false
+            val (activeTokenInit, uploadUrl) = initiateResumableSession(
+                accessToken = accessToken,
+                displayName = displayName.ifBlank { file.name },
+                safeMime = safeMime,
+                totalSize = totalSize,
+                folderId = folderId,
+                onTokenRefresh = onTokenRefresh
+            )
 
-            val meta = JSONObject().apply {
-                put("name", displayName.trim().ifBlank { file.name }.take(120))
-                put("mimeType", safeMime)
-                if (!folderId.isNullOrBlank() && !folderId.trim().equals("root", ignoreCase = true)) {
-                    put("parents", JSONArray().put(folderId.trim()))
-                }
-                put(
-                    "appProperties",
-                    JSONObject().apply {
-                        put("app", "ChempionMen")
-                        put("mediaType", safeMime.substringBefore('/'))
-                    }
+            val (finalToken, obj) = RandomAccessFile(file, "r").use { raf ->
+                sendResumableChunked(
+                    initialToken = activeTokenInit,
+                    uploadUrl = uploadUrl,
+                    safeMime = safeMime,
+                    totalSize = totalSize,
+                    readChunkAt = { off, buf, maxLen ->
+                        raf.seek(off)
+                        var filled = 0
+                        while (filled < maxLen) {
+                            val r = raf.read(buf, filled, maxLen - filled)
+                            if (r <= 0) break
+                            filled += r
+                        }
+                        filled
+                    },
+                    onTokenRefresh = onTokenRefresh,
+                    onStats = { prog, _, _, _ -> onProgress(prog) }
                 )
             }
 
-            suspend fun startSession(): String {
-                val initReq = Request.Builder()
-                    .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size,webViewLink,webContentLink,createdTime,parents")
-                    .header("Authorization", "Bearer $activeToken")
-                    .header("Content-Type", "application/json; charset=UTF-8")
-                    .header("X-Upload-Content-Type", safeMime)
-                    .header("X-Upload-Content-Length", totalSize.toString())
-                    .post(meta.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
-                    .build()
-                return client.newCall(initReq).execute().use { resp ->
-                    if ((resp.code == 401 || resp.code == 403) && !refreshedOnInit && onTokenRefresh != null) {
-                        val nextTok = onTokenRefresh()
-                        if (!nextTok.isNullOrBlank()) {
-                            refreshedOnInit = true
-                            activeToken = nextTok
-                            return@use ""
-                        }
-                    }
-                    if (!resp.isSuccessful) {
-                        val err = resp.body?.string().orEmpty()
-                        throw IOException(formatDriveHttpError(resp.code, err))
-                    }
-                    resp.header("Location") ?: throw IOException("Drive missing resumable Location header")
-                }
-            }
-
-            var uploadUrl = startSession()
-            if (uploadUrl.isBlank()) {
-                uploadUrl = startSession()
-            }
-            if (uploadUrl.isBlank()) {
-                throw IOException("Drive missing resumable Location header")
-            }
-
-            // Upload in 8 MB chunks (exact multiple of 256 KB as required by Google Drive API)
-            val chunkSize = 8 * 1024 * 1024
-            var offset = 0L
-            var createdJson: JSONObject? = null
-            var refreshedOnChunk = false
-            RandomAccessFile(file, "r").use { raf ->
-                val buffer = ByteArray(chunkSize)
-                while (offset < totalSize) {
-                    val toRead = minOf(chunkSize.toLong(), totalSize - offset).toInt()
-                    raf.seek(offset)
-                    val read = raf.read(buffer, 0, toRead)
-                    if (read <= 0) break
-                    val endByte = offset + read - 1L
-                    val chunkBytes = if (read == buffer.size) buffer else buffer.copyOf(read)
-
-                    var attempt = 0
-                    var chunkDone = false
-                    var lastErr: IOException? = null
-                    while (attempt < 4 && !chunkDone) {
-                        attempt += 1
-                        val putReq = Request.Builder()
-                            .url(uploadUrl)
-                            .header("Authorization", "Bearer $activeToken")
-                            .header("Content-Type", safeMime)
-                            .header("Content-Range", "bytes $offset-$endByte/$totalSize")
-                            .put(chunkBytes.toRequestBody(safeMime.toMediaType()))
-                            .build()
-                        try {
-                            client.newCall(putReq).execute().use { resp ->
-                                when (resp.code) {
-                                    308 -> {
-                                        val nextFromHeader = parseRangeNextByte(resp.header("Range"))
-                                        offset = if (nextFromHeader != null) {
-                                            maxOf(nextFromHeader, endByte + 1L)
-                                        } else {
-                                            endByte + 1L
-                                        }
-                                        onProgress((offset.toFloat() / totalSize.toFloat()).coerceIn(0f, 0.99f))
-                                        chunkDone = true
-                                    }
-                                    200, 201 -> {
-                                        offset = totalSize
-                                        createdJson = JSONObject(resp.body?.string().orEmpty())
-                                        onProgress(1f)
-                                        chunkDone = true
-                                    }
-                                    401, 403 -> {
-                                        val errBody = resp.body?.string().orEmpty()
-                                        if (!refreshedOnChunk && onTokenRefresh != null) {
-                                            val nextTok = onTokenRefresh()
-                                            if (!nextTok.isNullOrBlank()) {
-                                                refreshedOnChunk = true
-                                                activeToken = nextTok
-                                                lastErr = IOException(formatDriveHttpError(resp.code, errBody))
-                                                // Continue loop with refreshed token
-                                                return@use
-                                            }
-                                        }
-                                        throw IOException(formatDriveHttpError(resp.code, errBody))
-                                    }
-                                    500, 502, 503, 504 -> {
-                                        val errBody = resp.body?.string().orEmpty()
-                                        lastErr = IOException(formatDriveHttpError(resp.code, errBody))
-                                        if (attempt < 4) {
-                                            val (probedOffset, doneJson) = probeResumableOffset(uploadUrl, activeToken, totalSize)
-                                            if (doneJson != null) {
-                                                offset = totalSize
-                                                createdJson = doneJson
-                                                onProgress(1f)
-                                                chunkDone = true
-                                            } else if (probedOffset != null && probedOffset > offset) {
-                                                offset = probedOffset
-                                                onProgress((offset.toFloat() / totalSize.toFloat()).coerceIn(0f, 0.99f))
-                                                chunkDone = true
-                                            } else {
-                                                Thread.sleep(1000L * attempt)
-                                            }
-                                        }
-                                    }
-                                    else -> {
-                                        val err = resp.body?.string().orEmpty()
-                                        throw IOException(formatDriveHttpError(resp.code, err))
-                                    }
-                                }
-                            }
-                        } catch (io: IOException) {
-                            lastErr = io
-                            val msg = io.message.orEmpty()
-                            if (attempt < 4 && !msg.contains("401") && !msg.contains("403") && !msg.contains("404")) {
-                                val (probedOffset, doneJson) = probeResumableOffset(uploadUrl, activeToken, totalSize)
-                                if (doneJson != null) {
-                                    offset = totalSize
-                                    createdJson = doneJson
-                                    onProgress(1f)
-                                    chunkDone = true
-                                } else if (probedOffset != null && probedOffset > offset) {
-                                    offset = probedOffset
-                                    onProgress((offset.toFloat() / totalSize.toFloat()).coerceIn(0f, 0.99f))
-                                    chunkDone = true
-                                } else {
-                                    Thread.sleep(1200L * attempt)
-                                }
-                            } else {
-                                throw io
-                            }
-                        }
-                    }
-                    if (!chunkDone) {
-                        throw (lastErr ?: IOException("Drive upload failed"))
-                    }
-                }
-            }
-
-            val obj = createdJson ?: throw IOException("Drive upload did not finalize")
             val fileId = obj.getString("id")
-
-            // Share file as anyone-with-link reader so app users can view/stream without notification emails
-            makeFilePublicReadable(activeToken, fileId)
-
+            makeFilePublicReadable(finalToken, fileId)
             DriveFileSummary(
                 id = fileId,
                 name = obj.optString("name", displayName),

@@ -1,12 +1,22 @@
 package com.example.ui.screens
 
-import android.media.MediaPlayer
 import android.net.Uri
-import android.widget.VideoView
+import android.view.LayoutInflater
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,12 +67,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +84,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import com.example.R
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
@@ -79,8 +102,10 @@ import com.example.data.PurchaseItem
 import com.example.data.SharedVideoItem
 import com.example.data.UploadContentType
 import com.example.data.VideoCommentItem
+import com.example.data.VideoPlayerCache
 import com.example.ui.components.PillBadge
 import com.example.ui.components.VideoCommentsSheet
+import kotlinx.coroutines.delay
 import java.io.File
 
 @Composable
@@ -104,9 +129,9 @@ fun VideoShortsScreen(
     onDeleteComment: (videoId: String, comment: VideoCommentItem) -> Unit = { _, _ -> },
     contentPadding: PaddingValues
 ) {
+    val context = LocalContext.current
     val s = LocalAppStrings.current
     val ex = LocalExtendedStrings.current
-    val v2 = LocalV2Strings.current
     var pendingDelete by remember { mutableStateOf<SharedVideoItem?>(null) }
     var commentsVideo by remember { mutableStateOf<SharedVideoItem?>(null) }
     var isMuted by remember { mutableStateOf(false) }
@@ -114,7 +139,7 @@ fun VideoShortsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF071412))
+            .background(Color.Black)
     ) {
         if (videos.isEmpty()) {
             Image(
@@ -181,8 +206,27 @@ fun VideoShortsScreen(
             }
         } else {
             val pagerState = rememberPagerState(pageCount = { videos.size })
+
+            // Preload next 2 unlocked reels in background for zero-stutter Instagram-style swiping
+            LaunchedEffect(pagerState.currentPage, videos) {
+                val nextIndices = listOf(pagerState.currentPage + 1, pagerState.currentPage + 2)
+                    .filter { it in videos.indices }
+                for (idx in nextIndices) {
+                    val v = videos[idx]
+                    val locked = !isAdmin && v.priceKgs > 0 &&
+                        !purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.VIDEO, v.id))
+                    if (!locked) {
+                        val url = getStreamUrl(v)
+                        if (!url.isNullOrBlank()) {
+                            VideoPlayerCache.preloadVideoHead(context, url)
+                        }
+                    }
+                }
+            }
+
             VerticalPager(
                 state = pagerState,
+                beyondViewportPageCount = 1,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("video_shorts_pager")
@@ -210,6 +254,7 @@ fun VideoShortsScreen(
                     onUnlockClick = { onLockedVideoClick(video) },
                     onToggleMute = { isMuted = !isMuted },
                     onToggleLike = { onToggleLike(video.id, isLiked) },
+                    onDoubleTapLike = { if (!isLiked) onToggleLike(video.id, false) },
                     onOpenComments = {
                         onObserveVideoSocial(video.id)
                         commentsVideo = video
@@ -220,7 +265,7 @@ fun VideoShortsScreen(
             }
         }
 
-        // Top floating bar
+        // Top floating bar (Instagram Reels clean header)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -234,7 +279,7 @@ fun VideoShortsScreen(
         ) {
             PillBadge(
                 text = ex.videoTitle,
-                containerColor = Color.Black.copy(alpha = 0.45f),
+                containerColor = Color.Black.copy(alpha = 0.42f),
                 contentColor = Color.White
             )
             if (isAdmin) {
@@ -285,6 +330,7 @@ fun VideoShortsScreen(
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 private fun ShortVideoPage(
     video: SharedVideoItem,
@@ -300,10 +346,13 @@ private fun ShortVideoPage(
     onUnlockClick: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleLike: () -> Unit,
+    onDoubleTapLike: () -> Unit,
     onOpenComments: () -> Unit,
     onDeleteRequest: () -> Unit,
     bottomOverlayPadding: androidx.compose.ui.unit.Dp
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val ex = LocalExtendedStrings.current
     val w = LocalWalletStrings.current
     val thumbBmp by rememberBase64Bitmap(video.coverThumbBase64)
@@ -312,122 +361,192 @@ private fun ShortVideoPage(
     var directStreamUrl by remember(video.id) { mutableStateOf<String?>(null) }
     var fallbackToCache by remember(video.id) { mutableStateOf(false) }
     var downloadProgress by remember(video.id) { mutableFloatStateOf(if (isCachedInitially) 1f else 0f) }
-    var isLoading by remember(video.id) { mutableStateOf(!isLocked) }
+    var playbackProgress by remember(video.id) { mutableFloatStateOf(0f) }
+    var isBuffering by remember(video.id) { mutableStateOf(!isLocked) }
+    var firstFrameRendered by remember(video.id) { mutableStateOf(false) }
     var loadError by remember(video.id) { mutableStateOf(false) }
     var isPausedByUser by remember(video.id) { mutableStateOf(false) }
-    var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    var showHeartBurst by remember(video.id) { mutableStateOf(false) }
+    var isResumed by remember { mutableStateOf(true) }
 
     val playbackUri: Uri? = remember(localFile, directStreamUrl) {
         localFile?.takeIf { it.exists() }?.let { Uri.fromFile(it) }
             ?: directStreamUrl?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
     }
 
-    LaunchedEffect(video.id, isActive, isLocked, fallbackToCache) {
-        if (isLocked || !isActive) {
-            isLoading = false
+    // Create one fast-start ExoPlayer per Reel page (kept ready by beyondViewportPageCount = 1)
+    val exoPlayer = remember(video.id) {
+        VideoPlayerCache.buildExoPlayer(
+            context = context,
+            repeatOne = true,
+            fastStart = true
+        )
+    }
+
+    // Resolve stream URL immediately (even for adjacent page so it buffers before swipe!)
+    LaunchedEffect(video.id, isLocked, fallbackToCache) {
+        if (isLocked) {
+            isBuffering = false
             return@LaunchedEffect
         }
         if (localFile != null && localFile!!.exists()) {
-            isLoading = false
+            isBuffering = false
             return@LaunchedEffect
         }
         if (!fallbackToCache && !isCachedInitially) {
             val streamUrl = getStreamUrl(video)
             if (!streamUrl.isNullOrBlank()) {
                 directStreamUrl = streamUrl
-                isLoading = true
                 loadError = false
                 return@LaunchedEffect
             }
         }
         directStreamUrl = null
-        isLoading = true
+        isBuffering = true
         loadError = false
         val res = ensureVideoCached(video) { p -> downloadProgress = p }
         res.onSuccess { f ->
             localFile = f
-            isLoading = false
         }.onFailure {
             loadError = true
-            isLoading = false
+            isBuffering = false
         }
     }
 
-    LaunchedEffect(isMuted, mediaPlayerRef) {
-        val vol = if (isMuted) 0f else 1f
-        runCatching { mediaPlayerRef?.setVolume(vol, vol) }
+    // Prepare media item as soon as URI is known
+    LaunchedEffect(exoPlayer, playbackUri) {
+        if (playbackUri == null) return@LaunchedEffect
+        firstFrameRendered = false
+        loadError = false
+        isBuffering = true
+        exoPlayer.setMediaItem(MediaItem.fromUri(playbackUri))
+        exoPlayer.prepare()
     }
 
-    LaunchedEffect(isActive, isPausedByUser, playbackUri) {
-        val vv = videoViewRef ?: return@LaunchedEffect
-        if (isActive && !isPausedByUser && playbackUri != null) {
-            runCatching { vv.start() }
-        } else {
-            runCatching { if (vv.isPlaying) vv.pause() }
+    // Listen to ExoPlayer events for zero-flash transition & auto-fallback
+    DisposableEffect(exoPlayer, video.id) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> isBuffering = true
+                    Player.STATE_READY -> isBuffering = false
+                    Player.STATE_ENDED -> isBuffering = false
+                    Player.STATE_IDLE -> Unit
+                }
+            }
+
+            override fun onRenderedFirstFrame() {
+                firstFrameRendered = true
+                isBuffering = false
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (directStreamUrl != null && !fallbackToCache) {
+                    directStreamUrl = null
+                    fallbackToCache = true
+                } else {
+                    loadError = true
+                    isBuffering = false
+                }
+            }
         }
-    }
+        exoPlayer.addListener(listener)
 
-    DisposableEffect(video.id) {
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isResumed = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
         onDispose {
-            runCatching { videoViewRef?.stopPlayback() }
-            mediaPlayerRef = null
-            videoViewRef = null
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
         }
     }
+
+    // Control play/pause & mute state cleanly
+    LaunchedEffect(exoPlayer, isMuted) {
+        exoPlayer.volume = if (isMuted) 0f else 1f
+    }
+    LaunchedEffect(exoPlayer, isActive, isPausedByUser, isLocked, isResumed, playbackUri) {
+        exoPlayer.playWhenReady = isActive && !isPausedByUser && !isLocked && isResumed && playbackUri != null
+    }
+
+    // Smooth thin playback progress bar updates while active
+    LaunchedEffect(exoPlayer, isActive, isPausedByUser) {
+        while (isActive && !isPausedByUser) {
+            val dur = exoPlayer.duration
+            val pos = exoPlayer.currentPosition
+            if (dur > 0L && pos >= 0L) {
+                playbackProgress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            }
+            delay(120L)
+        }
+    }
+
+    // Double-tap heart burst auto-hide
+    LaunchedEffect(showHeartBurst) {
+        if (showHeartBurst) {
+            delay(650L)
+            showHeartBurst = false
+        }
+    }
+
+    val heartScale by animateFloatAsState(
+        targetValue = if (showHeartBurst) 1.25f else 0.7f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "heartBurst"
+    )
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF071412))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                if (playbackUri != null) isPausedByUser = !isPausedByUser
+            .background(Color.Black)
+            .pointerInput(isLocked, playbackUri) {
+                detectTapGestures(
+                    onTap = {
+                        if (!isLocked && playbackUri != null) {
+                            isPausedByUser = !isPausedByUser
+                        }
+                    },
+                    onDoubleTap = {
+                        if (!isLocked) {
+                            showHeartBurst = true
+                            onDoubleTapLike()
+                        }
+                    }
+                )
             }
     ) {
-        if (playbackUri != null) {
+        // Video surface (Media3 PlayerView with RESIZE_MODE_ZOOM = Instagram Reels full-bleed)
+        if (!isLocked && playbackUri != null) {
             AndroidView(
                 factory = { ctx ->
-                    VideoView(ctx).apply {
-                        setOnPreparedListener { mp ->
-                            mp.isLooping = true
-                            val vol = if (isMuted) 0f else 1f
-                            mp.setVolume(vol, vol)
-                            mediaPlayerRef = mp
-                            isLoading = false
-                            loadError = false
-                            if (isActive && !isPausedByUser) start()
-                        }
-                        setOnInfoListener { _, what, _ ->
-                            when (what) {
-                                MediaPlayer.MEDIA_INFO_BUFFERING_START -> isLoading = true
-                                MediaPlayer.MEDIA_INFO_BUFFERING_END,
-                                MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> isLoading = false
-                            }
-                            false
-                        }
-                        setOnErrorListener { _, _, _ ->
-                            if (directStreamUrl != null && !fallbackToCache) {
-                                directStreamUrl = null
-                                fallbackToCache = true
-                            } else {
-                                loadError = true
-                                isLoading = false
-                            }
-                            true
-                        }
-                        setVideoURI(playbackUri)
-                        videoViewRef = this
+                    PlayerView(ctx).apply {
+                        player = exoPlayer
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        keepScreenOn = isActive
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
                     }
                 },
-                update = { vv ->
-                    videoViewRef = vv
+                update = { view ->
+                    if (view.player !== exoPlayer) view.player = exoPlayer
+                    view.keepScreenOn = isActive && !isPausedByUser
                 },
                 modifier = Modifier.fillMaxSize()
             )
-        } else {
+        }
+
+        // Cover thumbnail overlay until first frame renders (eliminates black flash!)
+        if (isLocked || !firstFrameRendered) {
             val bmp = thumbBmp
             if (bmp != null && !bmp.isRecycled) {
                 Image(
@@ -446,11 +565,22 @@ private fun ShortVideoPage(
             }
         }
 
-        // Bottom dark scrim for legible metadata
+        // Top & bottom subtle gradients for crisp text contrast (Instagram Reels polish)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(260.dp)
+                .height(110.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent)
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(280.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
@@ -458,6 +588,24 @@ private fun ShortVideoPage(
                     )
                 )
         )
+
+        // Double-tap heart animation
+        AnimatedVisibility(
+            visible = showHeartBurst,
+            enter = fadeIn(tween(120)) + scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
+            exit = fadeOut(tween(260)) + scaleOut(),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Favorite,
+                contentDescription = null,
+                tint = Color(0xFFFF3B6B),
+                modifier = Modifier
+                    .size(110.dp)
+                    .scale(heartScale)
+                    .alpha(0.95f)
+            )
+        }
 
         // Center status indicator (locked / loading / paused / error)
         when {
@@ -507,42 +655,52 @@ private fun ShortVideoPage(
                 }
             }
             loadError -> {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Black.copy(alpha = 0.65f),
-                    modifier = Modifier.align(Alignment.Center)
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        ex.videoLoadFailed,
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Black.copy(alpha = 0.7f)
+                    ) {
+                        Text(
+                            ex.videoLoadFailed,
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            loadError = false
+                            fallbackToCache = !fallbackToCache
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF5AD1B8),
+                            contentColor = Color(0xFF042B24)
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Кайра аракет", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
-            isLoading -> {
+            isBuffering && isActive -> {
                 Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    CircularProgressIndicator(color = Color(0xFF5AD1B8))
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        ex.videoLoading((downloadProgress * 100).toInt()),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { downloadProgress.coerceIn(0f, 1f) },
-                        color = Color(0xFF5AD1B8),
-                        trackColor = Color.White.copy(alpha = 0.25f),
-                        strokeCap = StrokeCap.Round,
-                        modifier = Modifier
-                            .width(160.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                    )
+                    CircularProgressIndicator(color = Color(0xFF5AD1B8), strokeWidth = 3.dp)
+                    if (fallbackToCache && downloadProgress in 0.01f..0.99f) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            ex.videoLoading((downloadProgress * 100).toInt()),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
             isPausedByUser -> {
@@ -565,24 +723,25 @@ private fun ShortVideoPage(
             }
         }
 
-        // Right-side Shorts action rail (Like, Comment, Mute, Play/Pause, Admin delete)
+        // Right-side Instagram Reels action rail
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = bottomOverlayPadding + 24.dp),
+                .padding(end = 10.dp, bottom = bottomOverlayPadding + 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Surface(
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.48f)
+                    color = Color.Black.copy(alpha = 0.42f)
                 ) {
                     IconButton(onClick = onToggleLike, modifier = Modifier.testTag("video_like_btn")) {
                         Icon(
                             if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                             contentDescription = LocalV2Strings.current.videoLikeLabel,
-                            tint = if (isLiked) Color(0xFFFF4D6D) else Color.White
+                            tint = if (isLiked) Color(0xFFFF3B6B) else Color.White,
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                 }
@@ -597,44 +756,47 @@ private fun ShortVideoPage(
             }
             Surface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.48f)
+                color = Color.Black.copy(alpha = 0.42f)
             ) {
                 IconButton(onClick = onOpenComments, modifier = Modifier.testTag("video_comment_btn")) {
                     Icon(
                         Icons.Outlined.ChatBubbleOutline,
                         contentDescription = LocalV2Strings.current.videoCommentsTitle,
-                        tint = Color.White
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
             Surface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.45f)
+                color = Color.Black.copy(alpha = 0.42f)
             ) {
                 IconButton(onClick = onToggleMute) {
                     Icon(
                         if (isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
                         contentDescription = if (isMuted) ex.videoMutedLabel else ex.videoSoundOnLabel,
-                        tint = Color.White
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
             Surface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.45f)
+                color = Color.Black.copy(alpha = 0.42f)
             ) {
-                IconButton(onClick = { if (localFile != null) isPausedByUser = !isPausedByUser }) {
+                IconButton(onClick = { if (!isLocked && playbackUri != null) isPausedByUser = !isPausedByUser }) {
                     Icon(
                         if (isPausedByUser) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                         contentDescription = ex.videoTapToPlay,
-                        tint = Color.White
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
             }
             if (isAdmin) {
                 Surface(
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.5f)
+                    color = Color.Black.copy(alpha = 0.48f)
                 ) {
                     IconButton(onClick = onDeleteRequest) {
                         Icon(
@@ -647,12 +809,12 @@ private fun ShortVideoPage(
             }
         }
 
-        // Bottom-left metadata overlay
+        // Bottom-left metadata overlay (clean Reels typography)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth(0.78f)
-                .padding(start = 16.dp, bottom = bottomOverlayPadding + 24.dp),
+                .padding(start = 16.dp, bottom = bottomOverlayPadding + 22.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -679,8 +841,8 @@ private fun ShortVideoPage(
             }
             Text(
                 video.title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
                 color = Color.White,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -689,15 +851,26 @@ private fun ShortVideoPage(
                 Text(
                     video.description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = Color.White.copy(alpha = 0.88f),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                ex.videoSwipeHint,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.6f)
+        }
+
+        // Ultra-thin Instagram-style playback progress indicator at bottom edge
+        if (!isLocked && firstFrameRendered) {
+            LinearProgressIndicator(
+                progress = { playbackProgress },
+                color = Color.White,
+                trackColor = Color.White.copy(alpha = 0.25f),
+                strokeCap = StrokeCap.Round,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = bottomOverlayPadding + 6.dp, start = 12.dp, end = 12.dp)
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(999.dp))
             )
         }
     }
