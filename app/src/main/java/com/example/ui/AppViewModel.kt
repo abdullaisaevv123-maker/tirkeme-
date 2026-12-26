@@ -1125,10 +1125,16 @@ class AppViewModel(
     }
 
     private fun formatUploadError(err: Throwable, fileSizeBytes: Long = 0L): String {
-        val clean = err.message.orEmpty()
+        val rawMsg = err.message.orEmpty()
             .replace(Regex("[\r\n]+"), " ")
             .trim()
-            .take(180)
+        val causeMsg = err.cause?.message.orEmpty()
+            .replace(Regex("[\r\n]+"), " ")
+            .trim()
+        val clean = rawMsg
+            .ifBlank { causeMsg }
+            .ifBlank { err.javaClass.simpleName }
+            .take(240)
         return if (clean.isNotBlank()) "${currentExtended().studioUploadFailed} ($clean)" else currentExtended().studioUploadFailed
     }
 
