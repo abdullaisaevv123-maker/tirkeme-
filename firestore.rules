@@ -128,7 +128,7 @@ service cloud.firestore {
         ) &&
         data.publicId is string && data.publicId.size() <= 256 &&
         data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 5000 &&
-        data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 524288000 &&
+        data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 10737418240 &&
         data.language in ['KY', 'RU', 'UZ'] &&
         data.isAdultContent is bool &&
         (!('coverThumbBase64' in data) || (data.coverThumbBase64 is string && data.coverThumbBase64.size() <= 60000)) &&
@@ -152,7 +152,7 @@ service cloud.firestore {
           isCloudinaryRawUrl(data.videoUrl)
         ) &&
         data.videoPublicId is string && data.videoPublicId.size() <= 256 &&
-        data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 1073741824 &&
+        data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 10737418240 &&
         (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 7200)) &&
         data.language in ['KY', 'RU', 'UZ'] &&
         data.isAdultContent is bool &&
@@ -194,7 +194,7 @@ service cloud.firestore {
           isCloudinaryRawUrl(data.audioUrl)
         ) &&
         (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 18000)) &&
-        (!('fileSizeBytes' in data) || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 1073741824)) &&
+        (!('fileSizeBytes' in data) || (data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 10737418240)) &&
         data.language in ['KY', 'RU', 'UZ'] &&
         data.isAdultContent is bool &&
         (!('coverImageUrl' in data) || (data.coverImageUrl is string && (data.coverImageUrl == '' || isCloudinaryRawUrl(data.coverImageUrl)))) &&

@@ -27,22 +27,28 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +66,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.DriveConnectionItem
 import com.example.data.DriveFileSummary
+import com.example.data.DriveFolderTarget
 import com.example.data.GOOGLE_DRIVE_FILE_SCOPE
 import com.example.data.GoogleDriveRepository
 import com.example.data.LocalAppStrings
@@ -77,21 +85,30 @@ import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.launch
 
 /**
- * Multi-Admin Google Drive connection card:
- * - Connects the current admin's own Google Drive via Play Services AuthorizationClient (`drive.file` scope)
- * - Includes an interactive folder picker browser (`My Drive / ...`, drill-down, search, `+ Жаңы папка`, `Тандоо ›`)
- * - Opens the selected folder directly in Google Drive (`↗️ Папканы ачуу`)
- * - Previews files inside the folder so admins can pick an existing Drive file directly
+ * Takrir-style Multi-Admin Google Drive Settings & Upload helper:
+ * - Connects/disconnects the admin's Google Drive account via Play Services AuthorizationClient
+ * - Lets admins pick separate Google Drive folders in Settings for Videos, PDFs, and Audio
+ * - Includes an interactive folder browser (`My Drive / ...`, drill-down, search, `+ Жаңы`, `Тандоо ›`)
+ * - Opens selected folders directly in Google Drive (`↗️`)
+ * - Lists up to 1000 files from a folder OR synced via `appProperties`
  */
 @Composable
 fun AdminDriveSection(
     currentAdminEmail: String,
     driveConnections: List<DriveConnectionItem>,
+    driveTypedFolders: Map<DriveFolderTarget, Pair<String, String>> = emptyMap(),
     activeAccessToken: String?,
+    isSettingsMode: Boolean = false,
+    folderTarget: DriveFolderTarget = DriveFolderTarget.VIDEO,
     onAccessTokenObtained: (String) -> Unit,
+    onDisconnectDrive: () -> Unit = {},
     onEnsureFolder: suspend (accessToken: String, folderName: String) -> Result<DriveFileSummary>,
     onListFolderFiles: suspend (accessToken: String, folderId: String) -> Result<List<DriveFileSummary>>,
+    onListAppFiles: (suspend (accessToken: String, mediaTypeTag: String?) -> Result<List<DriveFileSummary>>)? = null,
     onSaveConnection: (folderId: String, folderName: String) -> Unit,
+    onSaveTypedFolder: (target: DriveFolderTarget, folderId: String, folderName: String) -> Unit = { _, id, name ->
+        onSaveConnection(id, name)
+    },
     onListSubfolders: suspend (accessToken: String, parentFolderId: String?) -> Result<List<DriveFileSummary>> = { _, _ -> Result.success(emptyList()) },
     onCreateSubfolder: suspend (accessToken: String, folderName: String, parentFolderId: String?) -> Result<DriveFileSummary> = { _, _, _ -> Result.failure(IllegalStateException("Folder creation unavailable")) },
     onPickDriveFile: ((DriveFileSummary) -> Unit)? = null
@@ -105,23 +122,28 @@ fun AdminDriveSection(
     val myConnection = remember(driveConnections, currentAdminEmail) {
         driveConnections.find { it.email.equals(currentAdminEmail, ignoreCase = true) }
     }
+    val isConnected = !activeAccessToken.isNullOrBlank()
 
-    var folderInput by remember(myConnection?.folderName, myConnection?.folderId) {
-        mutableStateOf(myConnection?.folderName?.ifBlank { "ChempionMen" } ?: "ChempionMen")
+    fun folderFor(target: DriveFolderTarget): Pair<String, String>? {
+        val typed = driveTypedFolders[target]
+        if (typed != null && typed.first.isNotBlank()) return typed
+        val fallbackId = myConnection?.folderId?.takeIf { it.isNotBlank() } ?: return null
+        return fallbackId to myConnection.folderName.ifBlank { target.defaultFolderName }
     }
-    var isEditingFolder by remember(myConnection?.folderId) { mutableStateOf(false) }
+
+    var activePickerTarget by remember { mutableStateOf<DriveFolderTarget?>(null) }
+    var editingManualTarget by remember { mutableStateOf<DriveFolderTarget?>(null) }
+    var manualInput by remember { mutableStateOf("") }
     var isBusy by remember { mutableStateOf(false) }
     var folderFiles by remember { mutableStateOf<List<DriveFileSummary>>(emptyList()) }
+    var filesDialogTitle by remember { mutableStateOf("") }
     var showFilesDialog by remember { mutableStateOf(false) }
-    var showFolderPicker by remember { mutableStateOf(false) }
 
-    fun autoEnsureAndSaveFolder(token: String) {
-        val targetName = folderInput.trim().ifBlank { "ChempionMen" }
+    fun autoEnsureMissingFolder(token: String, target: DriveFolderTarget) {
         scope.launch {
-            val res = onEnsureFolder(token, targetName)
+            val res = onEnsureFolder(token, target.defaultFolderName)
             res.onSuccess { folder ->
-                onSaveConnection(folder.id, folder.name)
-                isEditingFolder = false
+                onSaveTypedFolder(target, folder.id, folder.name)
                 Toast.makeText(context, "${folder.name} ✓", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
                 Toast.makeText(context, err.localizedMessage ?: v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
@@ -140,7 +162,7 @@ fun AdminDriveSection(
                 if (!token.isNullOrBlank()) {
                     onAccessTokenObtained(token)
                     if (myConnection == null) {
-                        autoEnsureAndSaveFolder(token)
+                        autoEnsureMissingFolder(token, folderTarget)
                         return@rememberLauncherForActivityResult
                     } else {
                         Toast.makeText(context, v4.driveConnectedToast(currentAdminEmail), Toast.LENGTH_SHORT).show()
@@ -186,7 +208,7 @@ fun AdminDriveSection(
                     if (!token.isNullOrBlank()) {
                         onAccessTokenObtained(token)
                         if (myConnection == null) {
-                            autoEnsureAndSaveFolder(token)
+                            autoEnsureMissingFolder(token, folderTarget)
                         } else {
                             isBusy = false
                             Toast.makeText(context, v4.driveConnectedToast(currentAdminEmail), Toast.LENGTH_SHORT).show()
@@ -204,18 +226,60 @@ fun AdminDriveSection(
             }
     }
 
+    fun openDriveFolderUrl(folderId: String) {
+        val url = "https://drive.google.com/drive/folders/$folderId"
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            Toast.makeText(context, url, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun loadFilesFromFolder(folderId: String, titleLabel: String) {
+        val tok = activeAccessToken ?: return
+        isBusy = true
+        scope.launch {
+            val res = onListFolderFiles(tok, folderId)
+            isBusy = false
+            res.onSuccess { list ->
+                folderFiles = list
+                filesDialogTitle = titleLabel
+                showFilesDialog = true
+            }.onFailure { err ->
+                Toast.makeText(context, err.localizedMessage ?: v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun loadAllSyncedAppFiles(mediaTypeTag: String?, titleLabel: String) {
+        val tok = activeAccessToken ?: return
+        val loader = onListAppFiles ?: return
+        isBusy = true
+        scope.launch {
+            val res = loader(tok, mediaTypeTag)
+            isBusy = false
+            res.onSuccess { list ->
+                folderFiles = list
+                filesDialogTitle = titleLabel
+                showFilesDialog = true
+            }.onFailure { err ->
+                Toast.makeText(context, err.localizedMessage ?: v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (!activeAccessToken.isNullOrBlank() && myConnection != null) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            containerColor = if (isConnected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
             } else {
                 MaterialTheme.colorScheme.surfaceContainerLow
             }
         ),
         border = BorderStroke(
             1.dp,
-            if (!activeAccessToken.isNullOrBlank() && myConnection != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            if (isConnected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
             else MaterialTheme.colorScheme.outlineVariant
         ),
         modifier = Modifier.fillMaxWidth()
@@ -224,63 +288,61 @@ fun AdminDriveSection(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Header: Google Account status
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Icon(
-                    imageVector = if (!activeAccessToken.isNullOrBlank()) Icons.Outlined.CloudDone else Icons.Outlined.CloudQueue,
+                    imageVector = if (isConnected) Icons.Outlined.CloudDone else Icons.Outlined.CloudQueue,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (myConnection != null) {
-                            "Google Диск: ${myConnection.folderName.ifBlank { "ChempionMen" }}"
-                        } else {
-                            v4.driveCardTitle
-                        },
+                        text = if (isSettingsMode) "Google Диск (Настройка)" else targetFolderLabel(folderTarget),
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (!activeAccessToken.isNullOrBlank() && myConnection != null) {
-                            "${myConnection.email} ✓"
-                        } else if (myConnection != null) {
-                            myConnection.email
-                        } else {
-                            v4.driveNotConnected
+                        text = when {
+                            isConnected && currentAdminEmail.isNotBlank() -> "$currentAdminEmail • Туташкан ✓"
+                            isConnected -> "Туташкан ✓"
+                            currentAdminEmail.isNotBlank() -> "$currentAdminEmail • ${v4.driveNotConnected}"
+                            else -> v4.driveNotConnected
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isConnected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (myConnection != null && !isEditingFolder) {
+                if (isConnected) {
                     IconButton(
-                        onClick = {
-                            val folderUrl = "https://drive.google.com/drive/folders/${myConnection.folderId}"
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(folderUrl)))
-                            }.onFailure {
-                                Toast.makeText(context, folderUrl, Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.testTag("admin_drive_open_folder_btn")
+                        enabled = !isBusy,
+                        onClick = ::launchDriveConnect,
+                        modifier = Modifier.testTag("admin_drive_refresh_token_btn")
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                            contentDescription = "Папканы ачуу",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Токенди жаңылоо", tint = MaterialTheme.colorScheme.primary)
+                    }
+                    if (isSettingsMode) {
+                        IconButton(
+                            enabled = !isBusy,
+                            onClick = {
+                                onDisconnectDrive()
+                                Toast.makeText(context, "Google Диск ажыратылды", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.testTag("admin_drive_disconnect_btn")
+                        ) {
+                            Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = "Чыгуу", tint = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }
 
-            if (activeAccessToken.isNullOrBlank() || myConnection == null) {
+            if (!isConnected) {
                 Button(
                     onClick = ::launchDriveConnect,
                     enabled = !isBusy,
@@ -296,130 +358,175 @@ fun AdminDriveSection(
                     }
                 }
             } else {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    OutlinedButton(
-                        enabled = !isBusy,
-                        onClick = { showFolderPicker = true },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("admin_drive_browse_folders_btn")
-                    ) {
-                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Папка тандоо", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    TextButton(
-                        enabled = !isBusy,
-                        onClick = { isEditingFolder = !isEditingFolder },
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Text(if (isEditingFolder) s.close else "ID/Линк")
-                    }
+                val targetsToShow = if (isSettingsMode) {
+                    DriveFolderTarget.entries
+                } else {
+                    listOf(folderTarget)
                 }
-            }
 
-            if (isEditingFolder) {
-                OutlinedTextField(
-                    value = folderInput,
-                    onValueChange = { folderInput = it.take(120) },
-                    label = { Text(v4.driveFolderLabel) },
-                    leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        enabled = !isBusy && folderInput.isNotBlank(),
-                        onClick = {
-                            val pastedId = GoogleDriveRepository.extractDriveId(folderInput)
-                            val token = activeAccessToken
-                            if (!token.isNullOrBlank() && pastedId.isBlank()) {
-                                isBusy = true
-                                autoEnsureAndSaveFolder(token)
-                            } else if (pastedId.isNotBlank()) {
-                                onSaveConnection(pastedId, folderInput.trim().take(60))
-                                isEditingFolder = false
-                                Toast.makeText(context, "✓", Toast.LENGTH_SHORT).show()
+                targetsToShow.forEachIndexed { idx, target ->
+                    if (isSettingsMode && idx > 0) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    }
+                    val savedPair = folderFor(target)
+                    val isCustomSet = driveTypedFolders[target]?.first?.isNotBlank() == true
+                    val displayFolderName = savedPair?.second ?: target.defaultFolderName
+                    val displaySubtitle = when {
+                        savedPair != null && isCustomSet -> "ID: ${savedPair.first.take(18)}…"
+                        savedPair != null -> "Жалпы папка (${savedPair.first.take(14)}…)"
+                        else -> "Тандала элек — автоматтык түзүлөт"
+                    }
+
+                    DriveTargetFolderRow(
+                        target = target,
+                        folderName = displayFolderName,
+                        subtitle = displaySubtitle,
+                        hasFolder = savedPair != null,
+                        isBusy = isBusy,
+                        isManualEditing = editingManualTarget == target,
+                        onPickFolder = { activePickerTarget = target },
+                        onOpenInDrive = savedPair?.first?.let { id -> { openDriveFolderUrl(id) } },
+                        onToggleManual = {
+                            if (editingManualTarget == target) {
+                                editingManualTarget = null
                             } else {
-                                launchDriveConnect()
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        Text(v4.driveFolderSaveBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (myConnection != null) {
-                        TextButton(
-                            onClick = { isEditingFolder = false },
-                            modifier = Modifier.height(48.dp)
-                        ) { Text(s.close) }
-                    }
-                }
-            }
-
-            if (onPickDriveFile != null && !activeAccessToken.isNullOrBlank() && myConnection != null && !isEditingFolder) {
-                OutlinedButton(
-                    enabled = !isBusy,
-                    onClick = {
-                        isBusy = true
-                        scope.launch {
-                            val res = onListFolderFiles(activeAccessToken, myConnection.folderId)
-                            isBusy = false
-                            res.onSuccess { list ->
-                                folderFiles = list
-                                showFilesDialog = true
-                            }.onFailure { err ->
-                                Toast.makeText(context, err.localizedMessage ?: v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+                                manualInput = savedPair?.second.orEmpty()
+                                editingManualTarget = target
                             }
                         }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Text(v4.drivePickFromFolderBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    )
+
+                    if (editingManualTarget == target) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = manualInput,
+                                onValueChange = { manualInput = it.take(120) },
+                                label = { Text(v4.driveFolderLabel) },
+                                leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedButton(
+                                    enabled = !isBusy && manualInput.isNotBlank(),
+                                    onClick = {
+                                        val pastedId = GoogleDriveRepository.extractDriveId(manualInput)
+                                        val tok = activeAccessToken ?: return@OutlinedButton
+                                        if (pastedId.isNotBlank()) {
+                                            onSaveTypedFolder(target, pastedId, manualInput.trim().take(60))
+                                            editingManualTarget = null
+                                            Toast.makeText(context, "✓", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            isBusy = true
+                                            scope.launch {
+                                                val res = onEnsureFolder(tok, manualInput.trim())
+                                                isBusy = false
+                                                res.onSuccess { folder ->
+                                                    onSaveTypedFolder(target, folder.id, folder.name)
+                                                    editingManualTarget = null
+                                                    Toast.makeText(context, "${folder.name} ✓", Toast.LENGTH_SHORT).show()
+                                                }.onFailure { err ->
+                                                    Toast.makeText(context, err.localizedMessage ?: v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+                                                }
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).height(48.dp)
+                                ) {
+                                    Text(v4.driveFolderSaveBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                TextButton(
+                                    onClick = { editingManualTarget = null },
+                                    modifier = Modifier.height(48.dp)
+                                ) { Text(s.close) }
+                            }
+                        }
+                    }
+                }
+
+                // File browser / sync buttons inside upload forms
+                if (onPickDriveFile != null && !isSettingsMode) {
+                    val currentFolder = folderFor(folderTarget)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (currentFolder != null) {
+                            OutlinedButton(
+                                enabled = !isBusy,
+                                onClick = { loadFilesFromFolder(currentFolder.first, currentFolder.second) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Text(v4.drivePickFromFolderBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (onListAppFiles != null) {
+                            OutlinedButton(
+                                enabled = !isBusy,
+                                onClick = { loadAllSyncedAppFiles(folderTarget.mediaTypeTag, "Google Диск • ${targetFolderLabel(folderTarget)}") },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
+                            ) {
+                                Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Баары", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    if (showFolderPicker && !activeAccessToken.isNullOrBlank()) {
+    val targetForPicker = activePickerTarget
+    if (targetForPicker != null && !activeAccessToken.isNullOrBlank()) {
+        val currentId = folderFor(targetForPicker)?.first.orEmpty()
         DriveFolderPickerDialog(
+            title = targetFolderLabel(targetForPicker),
             accessToken = activeAccessToken,
-            activeFolderId = myConnection?.folderId.orEmpty(),
+            activeFolderId = currentId,
             onListSubfolders = onListSubfolders,
             onCreateSubfolder = onCreateSubfolder,
             onSelectFolder = { id, name ->
-                onSaveConnection(id, name)
-                folderInput = name
-                isEditingFolder = false
-                showFolderPicker = false
+                onSaveTypedFolder(targetForPicker, id, name)
+                activePickerTarget = null
                 Toast.makeText(context, "$name ✓", Toast.LENGTH_SHORT).show()
             },
-            onDismiss = { showFolderPicker = false }
+            onDismiss = { activePickerTarget = null }
         )
     }
 
     if (showFilesDialog) {
         AlertDialog(
             onDismissRequest = { showFilesDialog = false },
-            title = { Text(v4.drivePickFromFolderBtn) },
+            title = {
+                Text(
+                    text = if (filesDialogTitle.isNotBlank()) "$filesDialogTitle (${folderFiles.size})"
+                    else v4.drivePickFromFolderBtn,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
             text = {
                 if (folderFiles.isEmpty()) {
-                    Text("Бул папкада файлдар жок.")
+                    Text("Бул жерде файлдар жок.")
                 } else {
                     LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(folderFiles, key = { it.id }) { file ->
-                            val sizeMb = if (file.sizeBytes > 0L) " • %.1f MB".format(file.sizeBytes / 1_048_576f) else ""
+                            val sizeLabel = when {
+                                file.sizeBytes >= 1_073_741_824L -> " • %.2f GB".format(file.sizeBytes / 1_073_741_824.0)
+                                file.sizeBytes > 0L -> " • %.1f MB".format(file.sizeBytes / 1_048_576.0)
+                                else -> ""
+                            }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -438,7 +545,7 @@ fun AdminDriveSection(
                                     Icon(Icons.Outlined.InsertDriveFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(file.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${file.mimeType.substringAfterLast('/')}$sizeMb", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${file.mimeType.substringAfterLast('/')}$sizeLabel", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                             }
@@ -453,8 +560,102 @@ fun AdminDriveSection(
     }
 }
 
+private fun targetFolderLabel(target: DriveFolderTarget): String = when (target) {
+    DriveFolderTarget.VIDEO -> "Видео папкасы"
+    DriveFolderTarget.PDF -> "PDF папкасы"
+    DriveFolderTarget.AUDIO -> "Аудио папкасы"
+}
+
+private fun targetFolderIcon(target: DriveFolderTarget): ImageVector = when (target) {
+    DriveFolderTarget.VIDEO -> Icons.Outlined.VideoLibrary
+    DriveFolderTarget.PDF -> Icons.Outlined.PictureAsPdf
+    DriveFolderTarget.AUDIO -> Icons.Outlined.AudioFile
+}
+
+@Composable
+private fun DriveTargetFolderRow(
+    target: DriveFolderTarget,
+    folderName: String,
+    subtitle: String,
+    hasFolder: Boolean,
+    isBusy: Boolean,
+    isManualEditing: Boolean,
+    onPickFolder: () -> Unit,
+    onOpenInDrive: (() -> Unit)?,
+    onToggleManual: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = targetFolderIcon(target),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${targetFolderLabel(target)}: $folderName",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (hasFolder && onOpenInDrive != null) {
+                IconButton(
+                    onClick = onOpenInDrive,
+                    modifier = Modifier.testTag("admin_drive_open_${target.key}_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                        contentDescription = "Папканы ачуу",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            OutlinedButton(
+                enabled = !isBusy,
+                onClick = onPickFolder,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("admin_drive_pick_${target.key}_btn")
+            ) {
+                Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Папка тандоо", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            TextButton(
+                enabled = !isBusy,
+                onClick = onToggleManual,
+                modifier = Modifier.height(48.dp)
+            ) {
+                Text(if (isManualEditing) "Жабуу" else "ID/Линк", maxLines = 1)
+            }
+        }
+    }
+}
+
 @Composable
 private fun DriveFolderPickerDialog(
+    title: String,
     accessToken: String,
     activeFolderId: String,
     onListSubfolders: suspend (accessToken: String, parentFolderId: String?) -> Result<List<DriveFileSummary>>,
@@ -507,7 +708,7 @@ private fun DriveFolderPickerDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Google Диск папкасы",
+                text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.ExtraBold
             )
@@ -517,7 +718,6 @@ private fun DriveFolderPickerDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Breadcrumb bar: My Drive / Subfolder / ...
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -560,7 +760,6 @@ private fun DriveFolderPickerDialog(
                     }
                 }
 
-                // Controls: ← Артка, Refresh, + Жаңы папка
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -637,7 +836,6 @@ private fun DriveFolderPickerDialog(
                     }
                 }
 
-                // Search bar
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it.take(60) },
@@ -648,7 +846,6 @@ private fun DriveFolderPickerDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Folder list
                 when {
                     isLoading -> {
                         Box(
@@ -743,4 +940,3 @@ private fun DriveFolderPickerDialog(
         }
     )
 }
-

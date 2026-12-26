@@ -102,10 +102,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AdminRoleItem
 import com.example.data.AppLanguage
+import androidx.compose.material.icons.outlined.CloudDone
 import com.example.data.ArticleItem
 import com.example.data.CloudinarySettings
 import com.example.data.DriveConnectionItem
 import com.example.data.DriveFileSummary
+import com.example.data.DriveFolderTarget
 import com.example.data.GoogleDriveRepository
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
@@ -154,6 +156,7 @@ private const val SEC_SUPPORT = 7
 private const val SEC_MANAGE = 8
 private const val SEC_USERS = 9
 private const val SEC_AUDIO = 10
+private const val SEC_DRIVE_SETTINGS = 11
 
 private data class AdminLauncherCardData(
     val sectionId: Int,
@@ -179,13 +182,17 @@ fun AdminStudioScreen(
     isOwner: Boolean = false,
     adminRoles: List<AdminRoleItem> = emptyList(),
     driveConnections: List<DriveConnectionItem> = emptyList(),
+    driveTypedFolders: Map<DriveFolderTarget, Pair<String, String>> = emptyMap(),
     driveAccessToken: String? = null,
     onDriveAccessToken: (String) -> Unit = {},
+    onDisconnectDrive: () -> Unit = {},
     onEnsureDriveFolder: suspend (String, String) -> Result<DriveFileSummary> = { _, _ -> Result.failure(IllegalStateException()) },
     onListDriveFiles: suspend (String, String) -> Result<List<DriveFileSummary>> = { _, _ -> Result.failure(IllegalStateException()) },
+    onListAllDriveAppFiles: (suspend (String, String?) -> Result<List<DriveFileSummary>>)? = null,
     onListDriveSubfolders: suspend (String, String?) -> Result<List<DriveFileSummary>> = { _, _ -> Result.success(emptyList()) },
     onCreateDriveSubfolder: suspend (String, String, String?) -> Result<DriveFileSummary> = { _, _, _ -> Result.failure(IllegalStateException()) },
     onSaveDriveConnection: (folderId: String, folderName: String) -> Unit = { _, _ -> },
+    onSaveTypedDriveFolder: (DriveFolderTarget, String, String) -> Unit = { _, _, _ -> },
     onGrantAdmin: (email: String, displayName: String) -> Unit = { _, _ -> },
     onRevokeAdmin: (email: String) -> Unit = {},
     defaultLanguage: AppLanguage,
@@ -366,6 +373,7 @@ fun AdminStudioScreen(
         } else v2.adminCatSupport
         SEC_MANAGE -> v2.adminCatManage
         SEC_USERS -> v3.adminCatUsers
+        SEC_DRIVE_SETTINGS -> "Google Диск"
         else -> v2.adminStudioHomeTitle
     }
 
@@ -411,7 +419,8 @@ fun AdminStudioScreen(
                         AdminLauncherCardData(SEC_RECEIPTS_BANKS, v2.adminCatReceiptsBanks, Icons.Outlined.AccountBalance, Color(0xFF16A34A), pendingReceiptsCount),
                         AdminLauncherCardData(SEC_SUPPORT, v2.adminCatSupport, Icons.Outlined.SupportAgent, Color(0xFFEA580C), pendingSupportCount),
                         AdminLauncherCardData(SEC_USERS, "${v3.adminCatUsers} (${userDirectory.size})", Icons.Outlined.People, Color(0xFF0284C7)),
-                        AdminLauncherCardData(SEC_MANAGE, "${v2.adminCatManage} ($totalManagedCount)", Icons.Outlined.Inventory2, Color(0xFF475569))
+                        AdminLauncherCardData(SEC_MANAGE, "${v2.adminCatManage} ($totalManagedCount)", Icons.Outlined.Inventory2, Color(0xFF475569)),
+                        AdminLauncherCardData(SEC_DRIVE_SETTINGS, "Google Диск", Icons.Outlined.CloudDone, Color(0xFF0F766E))
                     )
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
@@ -468,13 +477,17 @@ fun AdminStudioScreen(
                     uploadType = UploadContentType.PDF,
                     currentAdminEmail = currentAdminEmail,
                     driveConnections = driveConnections,
+                    driveTypedFolders = driveTypedFolders,
                     driveAccessToken = driveAccessToken,
                     onDriveAccessToken = onDriveAccessToken,
+                    onDisconnectDrive = onDisconnectDrive,
                     onEnsureDriveFolder = onEnsureDriveFolder,
                     onListDriveFiles = onListDriveFiles,
+                    onListAllDriveAppFiles = onListAllDriveAppFiles,
                     onListDriveSubfolders = onListDriveSubfolders,
                     onCreateDriveSubfolder = onCreateDriveSubfolder,
                     onSaveDriveConnection = onSaveDriveConnection,
+                    onSaveTypedDriveFolder = onSaveTypedDriveFolder,
                     defaultLanguage = defaultLanguage,
                     isCloudinaryConfigured = isCloudinaryConfigured,
                     cloudinarySettings = cloudinarySettings,
@@ -498,13 +511,17 @@ fun AdminStudioScreen(
                     initialVideoFormat = initialVideoFormat,
                     currentAdminEmail = currentAdminEmail,
                     driveConnections = driveConnections,
+                    driveTypedFolders = driveTypedFolders,
                     driveAccessToken = driveAccessToken,
                     onDriveAccessToken = onDriveAccessToken,
+                    onDisconnectDrive = onDisconnectDrive,
                     onEnsureDriveFolder = onEnsureDriveFolder,
                     onListDriveFiles = onListDriveFiles,
+                    onListAllDriveAppFiles = onListAllDriveAppFiles,
                     onListDriveSubfolders = onListDriveSubfolders,
                     onCreateDriveSubfolder = onCreateDriveSubfolder,
                     onSaveDriveConnection = onSaveDriveConnection,
+                    onSaveTypedDriveFolder = onSaveTypedDriveFolder,
                     defaultLanguage = defaultLanguage,
                     isCloudinaryConfigured = isCloudinaryConfigured,
                     cloudinarySettings = cloudinarySettings,
@@ -527,13 +544,17 @@ fun AdminStudioScreen(
                     uploadType = UploadContentType.AUDIO,
                     currentAdminEmail = currentAdminEmail,
                     driveConnections = driveConnections,
+                    driveTypedFolders = driveTypedFolders,
                     driveAccessToken = driveAccessToken,
                     onDriveAccessToken = onDriveAccessToken,
+                    onDisconnectDrive = onDisconnectDrive,
                     onEnsureDriveFolder = onEnsureDriveFolder,
                     onListDriveFiles = onListDriveFiles,
+                    onListAllDriveAppFiles = onListAllDriveAppFiles,
                     onListDriveSubfolders = onListDriveSubfolders,
                     onCreateDriveSubfolder = onCreateDriveSubfolder,
                     onSaveDriveConnection = onSaveDriveConnection,
+                    onSaveTypedDriveFolder = onSaveTypedDriveFolder,
                     defaultLanguage = defaultLanguage,
                     isCloudinaryConfigured = isCloudinaryConfigured,
                     cloudinarySettings = cloudinarySettings,
@@ -556,13 +577,17 @@ fun AdminStudioScreen(
                     uploadType = UploadContentType.COURSE,
                     currentAdminEmail = currentAdminEmail,
                     driveConnections = driveConnections,
+                    driveTypedFolders = driveTypedFolders,
                     driveAccessToken = driveAccessToken,
                     onDriveAccessToken = onDriveAccessToken,
+                    onDisconnectDrive = onDisconnectDrive,
                     onEnsureDriveFolder = onEnsureDriveFolder,
                     onListDriveFiles = onListDriveFiles,
+                    onListAllDriveAppFiles = onListAllDriveAppFiles,
                     onListDriveSubfolders = onListDriveSubfolders,
                     onCreateDriveSubfolder = onCreateDriveSubfolder,
                     onSaveDriveConnection = onSaveDriveConnection,
+                    onSaveTypedDriveFolder = onSaveTypedDriveFolder,
                     defaultLanguage = defaultLanguage,
                     isCloudinaryConfigured = isCloudinaryConfigured,
                     cloudinarySettings = cloudinarySettings,
@@ -795,6 +820,31 @@ fun AdminStudioScreen(
                         )
                     }
                 }
+
+                SEC_DRIVE_SETTINGS -> LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        AdminDriveSection(
+                            currentAdminEmail = currentAdminEmail,
+                            driveConnections = driveConnections,
+                            driveTypedFolders = driveTypedFolders,
+                            activeAccessToken = driveAccessToken,
+                            isSettingsMode = true,
+                            onAccessTokenObtained = onDriveAccessToken,
+                            onDisconnectDrive = onDisconnectDrive,
+                            onEnsureFolder = onEnsureDriveFolder,
+                            onListFolderFiles = onListDriveFiles,
+                            onListAppFiles = onListAllDriveAppFiles,
+                            onSaveConnection = onSaveDriveConnection,
+                            onSaveTypedFolder = onSaveTypedDriveFolder,
+                            onListSubfolders = onListDriveSubfolders,
+                            onCreateSubfolder = onCreateDriveSubfolder
+                        )
+                    }
+                }
             }
         }
     }
@@ -828,13 +878,17 @@ private fun AdminMediaUploadForm(
     initialVideoFormat: String = VideoFormat.SHORTS.wireValue,
     currentAdminEmail: String,
     driveConnections: List<DriveConnectionItem>,
+    driveTypedFolders: Map<DriveFolderTarget, Pair<String, String>> = emptyMap(),
     driveAccessToken: String?,
     onDriveAccessToken: (String) -> Unit,
+    onDisconnectDrive: () -> Unit = {},
     onEnsureDriveFolder: suspend (String, String) -> Result<DriveFileSummary>,
     onListDriveFiles: suspend (String, String) -> Result<List<DriveFileSummary>>,
+    onListAllDriveAppFiles: (suspend (String, String?) -> Result<List<DriveFileSummary>>)? = null,
     onListDriveSubfolders: suspend (String, String?) -> Result<List<DriveFileSummary>>,
     onCreateDriveSubfolder: suspend (String, String, String?) -> Result<DriveFileSummary>,
     onSaveDriveConnection: (String, String) -> Unit,
+    onSaveTypedDriveFolder: (DriveFolderTarget, String, String) -> Unit = { _, _, _ -> },
     defaultLanguage: AppLanguage,
     isCloudinaryConfigured: Boolean,
     cloudinarySettings: CloudinarySettings,
@@ -924,16 +978,27 @@ private fun AdminMediaUploadForm(
     ) {
         if (uploadType != UploadContentType.COURSE) {
             item {
+                val formFolderTarget = when (uploadType) {
+                    UploadContentType.PDF -> DriveFolderTarget.PDF
+                    UploadContentType.AUDIO -> DriveFolderTarget.AUDIO
+                    else -> DriveFolderTarget.VIDEO
+                }
                 AdminDriveSection(
                     currentAdminEmail = currentAdminEmail,
                     driveConnections = driveConnections,
+                    driveTypedFolders = driveTypedFolders,
                     activeAccessToken = driveAccessToken,
+                    isSettingsMode = false,
+                    folderTarget = formFolderTarget,
                     onAccessTokenObtained = onDriveAccessToken,
+                    onDisconnectDrive = onDisconnectDrive,
                     onEnsureFolder = onEnsureDriveFolder,
                     onListFolderFiles = onListDriveFiles,
+                    onListAppFiles = onListAllDriveAppFiles,
                     onListSubfolders = onListDriveSubfolders,
                     onCreateSubfolder = onCreateDriveSubfolder,
                     onSaveConnection = onSaveDriveConnection,
+                    onSaveTypedFolder = onSaveTypedDriveFolder,
                     onPickDriveFile = { file ->
                         driveLinkInput = file.webViewLink.ifBlank { file.id }
                         mainFileUri = null
@@ -1060,11 +1125,15 @@ private fun AdminMediaUploadForm(
                             Spacer(Modifier.width(8.dp))
                             Text(if (mainFileUri != null) ex.studioFileAttached(mainFileName) else ex.studioPickVideoBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        if (mainFileSizeBytes > 7L * 1024L * 1024L) {
-                            val mbStr = "%.1f".format(mainFileSizeBytes / (1024f * 1024f))
+                        if (mainFileSizeBytes > 0L) {
+                            val sizeStr = if (mainFileSizeBytes >= 1_073_741_824L) {
+                                "%.2f GB".format(mainFileSizeBytes / 1_073_741_824.0)
+                            } else {
+                                "%.1f MB".format(mainFileSizeBytes / (1024f * 1024f))
+                            }
                             Text(
-                                if (!driveAccessToken.isNullOrBlank()) "$mbStr MB — Google Дискке түз жүктөлөт."
-                                else "$mbStr MB — Google Диск туташтырсаңыз 1 саат+ видео да бат жүктөлөт.",
+                                if (!driveAccessToken.isNullOrBlank()) "$sizeStr — 10 GB чейин Google Дискке түз жүктөлөт."
+                                else "$sizeStr — Google Диск туташтырсаңыз 10 GB чейин видео да бат жүктөлөт.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )

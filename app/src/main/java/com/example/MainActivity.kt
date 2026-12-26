@@ -2,10 +2,12 @@ package com.example
 
 import android.app.Application
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -14,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,10 +53,6 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
-        )
         runCatching { enableEdgeToEdge() }
         runCatching { FirebaseSafety.ensureInitialized(applicationContext) }
 
@@ -87,37 +86,42 @@ class MainActivity : ComponentActivity() {
 
             if (currentUser == null) {
                 MashyguuTheme(themeMode = localPrefs.themeMode) {
-                    CompositionLocalProvider(
-                        LocalAppStrings provides stringsFor(localPrefs.language),
-                        LocalExtendedStrings provides extendedStringsFor(localPrefs.language),
-                        LocalWalletStrings provides walletStringsFor(localPrefs.language),
-                        LocalSupportStrings provides supportStringsFor(localPrefs.language),
-                        LocalNewsStrings provides newsStringsFor(localPrefs.language),
-                        LocalV2Strings provides v2StringsFor(localPrefs.language),
-                        LocalV3Strings provides v3StringsFor(localPrefs.language),
-                        LocalV4Strings provides v4StringsFor(localPrefs.language)
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background
                     ) {
-                        if (!localPrefs.languageSelected) {
-                            PreAuthLanguageScreen(
-                                selectedLanguage = localPrefs.language,
-                                onSelectLanguage = { lang: AppLanguage ->
-                                    scope.launch { prefsRepo.setLanguage(lang, markSelected = false) }
-                                },
-                                onContinue = {
-                                    scope.launch { prefsRepo.setLanguage(localPrefs.language, markSelected = true) }
-                                }
-                            )
-                        } else {
-                            AuthScreen(
-                                selectedLanguage = localPrefs.language,
-                                onLanguageChange = { lang: AppLanguage ->
-                                    scope.launch { prefsRepo.setLanguage(lang, markSelected = true) }
-                                },
-                                firebaseReady = firebaseAuth != null,
-                                onAuthSuccess = {
-                                    currentUser = runCatching { firebaseAuth?.currentUser }.getOrNull()
-                                }
-                            )
+                        CompositionLocalProvider(
+                            LocalAppStrings provides stringsFor(localPrefs.language),
+                            LocalExtendedStrings provides extendedStringsFor(localPrefs.language),
+                            LocalWalletStrings provides walletStringsFor(localPrefs.language),
+                            LocalSupportStrings provides supportStringsFor(localPrefs.language),
+                            LocalNewsStrings provides newsStringsFor(localPrefs.language),
+                            LocalV2Strings provides v2StringsFor(localPrefs.language),
+                            LocalV3Strings provides v3StringsFor(localPrefs.language),
+                            LocalV4Strings provides v4StringsFor(localPrefs.language)
+                        ) {
+                            if (!localPrefs.languageSelected) {
+                                PreAuthLanguageScreen(
+                                    selectedLanguage = localPrefs.language,
+                                    onSelectLanguage = { lang: AppLanguage ->
+                                        scope.launch { prefsRepo.setLanguage(lang, markSelected = false) }
+                                    },
+                                    onContinue = {
+                                        scope.launch { prefsRepo.setLanguage(localPrefs.language, markSelected = true) }
+                                    }
+                                )
+                            } else {
+                                AuthScreen(
+                                    selectedLanguage = localPrefs.language,
+                                    onLanguageChange = { lang: AppLanguage ->
+                                        scope.launch { prefsRepo.setLanguage(lang, markSelected = true) }
+                                    },
+                                    firebaseReady = firebaseAuth != null,
+                                    onAuthSuccess = {
+                                        currentUser = runCatching { firebaseAuth?.currentUser }.getOrNull()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -132,29 +136,34 @@ class MainActivity : ComponentActivity() {
                     )
                     val uiState by vm.uiState.collectAsStateWithLifecycle()
                     MashyguuTheme(themeMode = uiState.prefs.themeMode) {
-                        CompositionLocalProvider(
-                            LocalAppStrings provides stringsFor(uiState.prefs.language),
-                            LocalExtendedStrings provides extendedStringsFor(uiState.prefs.language),
-                            LocalWalletStrings provides walletStringsFor(uiState.prefs.language),
-                            LocalSupportStrings provides supportStringsFor(uiState.prefs.language),
-                            LocalNewsStrings provides newsStringsFor(uiState.prefs.language),
-                            LocalV2Strings provides v2StringsFor(uiState.prefs.language),
-                            LocalV3Strings provides v3StringsFor(uiState.prefs.language),
-                            LocalV4Strings provides v4StringsFor(uiState.prefs.language)
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = MaterialTheme.colorScheme.background
                         ) {
-                            MashyguuApp(
-                                viewModel = vm,
-                                userEmail = email,
-                                userDisplayName = user.displayName.orEmpty(),
-                                onSignOut = {
-                                    signOutUser(
-                                        context = context,
-                                        credentialManager = credentialManager,
-                                        scope = scope,
-                                        onComplete = { currentUser = null }
-                                    )
-                                }
-                            )
+                            CompositionLocalProvider(
+                                LocalAppStrings provides stringsFor(uiState.prefs.language),
+                                LocalExtendedStrings provides extendedStringsFor(uiState.prefs.language),
+                                LocalWalletStrings provides walletStringsFor(uiState.prefs.language),
+                                LocalSupportStrings provides supportStringsFor(uiState.prefs.language),
+                                LocalNewsStrings provides newsStringsFor(uiState.prefs.language),
+                                LocalV2Strings provides v2StringsFor(uiState.prefs.language),
+                                LocalV3Strings provides v3StringsFor(uiState.prefs.language),
+                                LocalV4Strings provides v4StringsFor(uiState.prefs.language)
+                            ) {
+                                MashyguuApp(
+                                    viewModel = vm,
+                                    userEmail = email,
+                                    userDisplayName = user.displayName.orEmpty(),
+                                    onSignOut = {
+                                        signOutUser(
+                                            context = context,
+                                            credentialManager = credentialManager,
+                                            scope = scope,
+                                            onComplete = { currentUser = null }
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                 }

@@ -81,6 +81,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppLanguage
+import com.example.data.DriveFileSummary
+import com.example.data.DriveFolderTarget
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
 import com.example.data.LocalV2Strings
@@ -90,6 +92,7 @@ import com.example.data.LocalWalletStrings
 import com.example.data.PurchasedFilter
 import com.example.data.UploadContentType
 import com.example.ui.MainUiState
+import com.example.ui.components.AdminDriveSection
 import com.example.ui.components.PillBadge
 import com.example.ui.theme.ThemeMode
 
@@ -128,6 +131,15 @@ fun ProfileScreen(
     onVibrationChange: (Boolean) -> Unit,
     onResetData: () -> Unit,
     onSignOut: () -> Unit,
+    onDriveAccessToken: (String) -> Unit = {},
+    onDisconnectDrive: () -> Unit = {},
+    onEnsureDriveFolder: suspend (String, String) -> Result<DriveFileSummary> = { _, _ -> Result.failure(IllegalStateException()) },
+    onListDriveFiles: suspend (String, String) -> Result<List<DriveFileSummary>> = { _, _ -> Result.failure(IllegalStateException()) },
+    onListAllDriveAppFiles: (suspend (String, String?) -> Result<List<DriveFileSummary>>)? = null,
+    onListDriveSubfolders: suspend (String, String?) -> Result<List<DriveFileSummary>> = { _, _ -> Result.success(emptyList()) },
+    onCreateDriveSubfolder: suspend (String, String, String?) -> Result<DriveFileSummary> = { _, _, _ -> Result.failure(IllegalStateException()) },
+    onSaveDriveConnection: (String, String) -> Unit = { _, _ -> },
+    onSaveTypedDriveFolder: (DriveFolderTarget, String, String) -> Unit = { _, _, _ -> },
     contentPadding: PaddingValues
 ) {
     val s = LocalAppStrings.current
@@ -552,6 +564,32 @@ fun ProfileScreen(
                     }
 
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+
+                    // Google Drive Settings (Takrir-style account & separate Video/PDF/Audio folders) for admins
+                    if (uiState.isEffectiveAdmin) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AdminDriveSection(
+                                currentAdminEmail = userEmail,
+                                driveConnections = uiState.driveConnections,
+                                driveTypedFolders = uiState.driveTypedFolders,
+                                activeAccessToken = uiState.driveAccessToken,
+                                isSettingsMode = true,
+                                onAccessTokenObtained = onDriveAccessToken,
+                                onDisconnectDrive = onDisconnectDrive,
+                                onEnsureFolder = onEnsureDriveFolder,
+                                onListFolderFiles = onListDriveFiles,
+                                onListAppFiles = onListAllDriveAppFiles,
+                                onSaveConnection = onSaveDriveConnection,
+                                onSaveTypedFolder = onSaveTypedDriveFolder,
+                                onListSubfolders = onListDriveSubfolders,
+                                onCreateSubfolder = onCreateDriveSubfolder
+                            )
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
 
                     // Actions
                     Column(

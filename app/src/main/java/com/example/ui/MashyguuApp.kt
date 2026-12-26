@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -137,7 +139,12 @@ fun MashyguuApp(
 
     // Wait briefly for cloud prefs before flashing Onboarding to returning users
     if (!uiState.cloudPrefsLoaded && !uiState.prefs.onboardingCompleted) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.Center
+        ) {
             CircularProgressIndicator()
         }
         return
@@ -270,7 +277,11 @@ fun MashyguuApp(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         when {
             openPagedPdf != null -> {
                 key(openPagedPdf.id) {
@@ -372,13 +383,17 @@ fun MashyguuApp(
                     isOwner = isOwner,
                     adminRoles = uiState.adminRoles,
                     driveConnections = uiState.driveConnections,
+                    driveTypedFolders = uiState.driveTypedFolders,
                     driveAccessToken = uiState.driveAccessToken,
                     onDriveAccessToken = { viewModel.setDriveAccessToken(it) },
+                    onDisconnectDrive = { viewModel.disconnectDriveAccount() },
                     onEnsureDriveFolder = { tok, name -> viewModel.ensureDriveFolder(tok, name) },
                     onListDriveFiles = { tok, folderId -> viewModel.listDriveFolderFiles(tok, folderId) },
+                    onListAllDriveAppFiles = { tok, tag -> viewModel.listAllDriveAppFiles(tok, tag) },
                     onListDriveSubfolders = { tok, parentId -> viewModel.listDriveSubfolders(tok, parentId) },
                     onCreateDriveSubfolder = { tok, name, parentId -> viewModel.createDriveSubfolder(tok, name, parentId) },
                     onSaveDriveConnection = { folderId, folderName -> viewModel.saveDriveConnection(folderId, folderName) },
+                    onSaveTypedDriveFolder = { target, folderId, folderName -> viewModel.saveTypedDriveFolder(target, folderId, folderName) },
                     onGrantAdmin = { email, name -> viewModel.grantCoAdmin(email, name) },
                     onRevokeAdmin = { email -> viewModel.revokeCoAdmin(email) },
                     defaultLanguage = lang,
@@ -655,6 +670,15 @@ fun MashyguuApp(
                                 onVibrationChange = { viewModel.setVibrationEnabled(it) },
                                 onResetData = { viewModel.resetAllData() },
                                 onSignOut = onSignOut,
+                                onDriveAccessToken = { viewModel.setDriveAccessToken(it) },
+                                onDisconnectDrive = { viewModel.disconnectDriveAccount() },
+                                onEnsureDriveFolder = { tok, name -> viewModel.ensureDriveFolder(tok, name) },
+                                onListDriveFiles = { tok, folderId -> viewModel.listDriveFolderFiles(tok, folderId) },
+                                onListAllDriveAppFiles = { tok, tag -> viewModel.listAllDriveAppFiles(tok, tag) },
+                                onListDriveSubfolders = { tok, parentId -> viewModel.listDriveSubfolders(tok, parentId) },
+                                onCreateDriveSubfolder = { tok, name, parentId -> viewModel.createDriveSubfolder(tok, name, parentId) },
+                                onSaveDriveConnection = { folderId, folderName -> viewModel.saveDriveConnection(folderId, folderName) },
+                                onSaveTypedDriveFolder = { target, folderId, folderName -> viewModel.saveTypedDriveFolder(target, folderId, folderName) },
                                 contentPadding = contentPad
                             )
 

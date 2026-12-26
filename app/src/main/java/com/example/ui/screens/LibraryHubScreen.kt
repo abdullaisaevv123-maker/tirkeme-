@@ -403,6 +403,36 @@ fun LibraryHubScreen(
                         )
                     }
                 },
+                actions = {
+                    if (isAdmin) {
+                        IconButton(
+                            onClick = {
+                                if (selectedSubTab == LibrarySubTab.EXERCISES) {
+                                    editingExercise = null
+                                    showExerciseEditor = true
+                                } else {
+                                    onAdminAddClick(selectedSubTab)
+                                }
+                            },
+                            modifier = Modifier.size(48.dp).testTag("library_admin_add_fab")
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Add,
+                                        contentDescription = sectionTitle,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
@@ -515,30 +545,6 @@ fun LibraryHubScreen(
                     onDeleteMeasurement = onDeleteMeasurement,
                     contentPadding = childPadding
                 )
-            }
-            if (isAdmin) {
-                FloatingActionButton(
-                    onClick = {
-                        if (selectedSubTab == LibrarySubTab.EXERCISES) {
-                            editingExercise = null
-                            showExerciseEditor = true
-                        } else {
-                            onAdminAddClick(selectedSubTab)
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = contentPadding.calculateBottomPadding() + 90.dp)
-                        .testTag("library_admin_add_fab")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Add,
-                        contentDescription = sectionTitle
-                    )
-                }
             }
         }
     }

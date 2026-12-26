@@ -34,11 +34,18 @@ import com.example.data.CloudinarySettings
 import com.example.data.CourseModuleItem
 import com.example.data.DriveConnectionItem
 import com.example.data.DriveFileSummary
+import com.example.data.DriveFolderTarget
 import com.example.data.ExerciseLogItem
 import com.example.data.ExerciseScheduleHelper
 import com.example.data.ExerciseScheduleMode
 import com.example.data.ExerciseTimerItem
+import com.example.data.GOOGLE_DRIVE_FILE_SCOPE
 import com.example.data.GoogleDriveRepository
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import com.example.data.GuideTopicId
 import com.example.data.LibrarySubTab
 import com.example.data.LocalizedContent
@@ -180,6 +187,7 @@ data class MainUiState(
     val adminRoles: List<AdminRoleItem> = emptyList(),
     val driveConnections: List<DriveConnectionItem> = emptyList(),
     val driveAccessToken: String? = null,
+    val driveTypedFolders: Map<DriveFolderTarget, Pair<String, String>> = emptyMap(),
     val adminOpenedFromChatHub: Boolean = false,
     val toastMessage: String? = null
 ) {
@@ -271,6 +279,20 @@ class AppViewModel(
             val id = drivePrefs.getString("folder_id_$key", "").orEmpty()
             val name = drivePrefs.getString("folder_name_$key", "").orEmpty()
             if (id.isNotBlank()) id to name.ifBlank { "ChempionMen" } else null
+        }
+    )
+    private val _driveTypedFolders = MutableStateFlow<Map<DriveFolderTarget, Pair<String, String>>>(
+        run {
+            val key = userEmail.trim().lowercase()
+            buildMap {
+                DriveFolderTarget.entries.forEach { target ->
+                    val id = drivePrefs.getString("folder_id_${target.key}_$key", "").orEmpty()
+                    val name = drivePrefs.getString("folder_name_${target.key}_$key", "").orEmpty()
+                    if (id.isNotBlank()) {
+                        put(target, id to name.ifBlank { target.defaultFolderName })
+                    }
+                }
+            }
         }
     )
     private val _isTestingCloudinary = MutableStateFlow(false)
@@ -771,9 +793,11 @@ class AppViewModel(
         safeSharedAudios,
         safeAdminRoles,
         safeDriveConnections,
-        combine(_driveAccessToken, _adminOpenedFromChatHub) { tok, fromChat -> tok to fromChat }
+        combine(_driveAccessToken, _adminOpenedFromChatHub, _driveTypedFolders) { tok, fromChat, typed ->
+            Triple(tok, fromChat, typed)
+        }
     ) { coAdmin, audios, roles, conns, misc ->
-        V4Bundle(coAdmin, audios, roles, conns, misc.first, misc.second)
+        V4Bundle(coAdmin, audios, roles, conns, misc.first, misc.second, misc.third)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
@@ -860,6 +884,7 @@ class AppViewModel(
             adminRoles = tail.v4.adminRoles,
             driveConnections = tail.v4.driveConnections,
             driveAccessToken = tail.v4.driveAccessToken,
+            driveTypedFolders = tail.v4.driveTypedFolders,
             adminOpenedFromChatHub = tail.v4.adminOpenedFromChatHub,
             toastMessage = overlay.toast
         )
@@ -884,6 +909,17 @@ class AppViewModel(
         }
         viewModelScope.launch {
             cloudRepo.ensureWalletInitialized()
+        }
+        if (isAdmin) {
+            viewModelScope.launch {
+                runCatching { ensureDriveToken(forceRefresh = false) }
+            }
+        }
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(3000L)
+            if (!_cloudPrefsLoaded.value) {
+                _cloudPrefsLoaded.value = true
+            }
         }
         if (!isOwnerAdmin && userEmail.isNotBlank()) {
             viewModelScope.launch {
@@ -1270,11 +1306,46 @@ class AppViewModel(
         _driveAccessToken.value = token.takeIf { it.isNotBlank() }
     }
 
+    fun disconnectDriveAccount() {
+        _driveAccessToken.value = null
+    }
+
+    /**
+     * Silently fetches or refreshes the Google Drive access token via Play Services AuthorizationClient.
+     * Returns null if interactive user consent is required (no Activity resolution available here).
+     */
+    suspend fun ensureDriveToken(forceRefresh: Boolean = false): String? {
+        val current = _driveAccessToken.value
+        if (!forceRefresh && !current.isNullOrBlank()) return current
+        return suspendCancellableCoroutine { cont ->
+            val req = AuthorizationRequest.builder()
+                .setRequestedScopes(listOf(Scope(GOOGLE_DRIVE_FILE_SCOPE)))
+                .build()
+            Identity.getAuthorizationClient(app)
+                .authorize(req)
+                .addOnSuccessListener { res ->
+                    val token = if (!res.hasResolution()) res.accessToken?.takeIf { it.isNotBlank() } else null
+                    if (token != null) {
+                        _driveAccessToken.value = token
+                    } else if (forceRefresh) {
+                        _driveAccessToken.value = null
+                    }
+                    if (cont.isActive) cont.resume(token)
+                }
+                .addOnFailureListener {
+                    if (cont.isActive) cont.resume(null)
+                }
+        }
+    }
+
     suspend fun ensureDriveFolder(accessToken: String, folderName: String): Result<DriveFileSummary> =
         driveRepo.ensureFolder(accessToken, folderName)
 
     suspend fun listDriveFolderFiles(accessToken: String, folderId: String): Result<List<DriveFileSummary>> =
         driveRepo.listFilesInFolder(accessToken, folderId)
+
+    suspend fun listAllDriveAppFiles(accessToken: String, mediaTypeTag: String? = null): Result<List<DriveFileSummary>> =
+        driveRepo.listAllAppFiles(accessToken, mediaTypeTag)
 
     suspend fun listDriveSubfolders(accessToken: String, parentFolderId: String?): Result<List<DriveFileSummary>> =
         driveRepo.listSubfolders(accessToken, parentFolderId)
@@ -1287,20 +1358,31 @@ class AppViewModel(
         totalBytes: Long,
         speedBytesPerSec: Double = 0.0
     ): String {
-        val pct = (progress.coerceIn(0f, 1f) * 100f).toInt()
+        val clamped = progress.coerceIn(0f, 1f)
+        val pct = (clamped * 100f).toInt()
         if (totalBytes <= 0L) return "$pct%"
-        val totalMb = totalBytes / 1_048_576.0
-        val doneMb = (totalBytes * progress.coerceIn(0f, 1f)) / 1_048_576.0
-        val base = if (totalMb >= 10.0) {
-            "$pct% • ${doneMb.toInt()} / ${totalMb.toInt()} MB"
+        val totalGb = totalBytes / 1_073_741_824.0
+        val base = if (totalGb >= 1.0) {
+            val doneGb = (totalBytes * clamped) / 1_073_741_824.0
+            "$pct% • %.2f / %.2f GB".format(doneGb, totalGb)
         } else {
-            "$pct% • %.1f / %.1f MB".format(doneMb, totalMb)
+            val totalMb = totalBytes / 1_048_576.0
+            val doneMb = (totalBytes * clamped) / 1_048_576.0
+            if (totalMb >= 10.0) {
+                "$pct% • ${doneMb.toInt()} / ${totalMb.toInt()} MB"
+            } else {
+                "$pct% • %.1f / %.1f MB".format(doneMb, totalMb)
+            }
         }
         val speedMb = speedBytesPerSec / 1_048_576.0
         return if (speedMb >= 0.1) "$base • %.1f MB/s".format(speedMb) else base
     }
 
-    private fun resolvedDriveFolderId(): String? {
+    private fun resolvedDriveFolderId(target: DriveFolderTarget? = null): String? {
+        if (target != null) {
+            val typed = _driveTypedFolders.value[target]?.first?.takeIf { it.isNotBlank() }
+            if (typed != null) return typed
+        }
         val fromCloud = uiState.value.driveConnections
             .find { it.email.equals(userEmail, ignoreCase = true) }?.folderId
             ?.takeIf { it.isNotBlank() }
@@ -1316,6 +1398,22 @@ class AppViewModel(
             .putString("folder_name_$key", cleanName)
             .apply()
         _localDriveFolder.value = folderId.trim() to cleanName
+    }
+
+    fun saveTypedDriveFolder(target: DriveFolderTarget, folderId: String, folderName: String) {
+        if (!isAdmin || userEmail.isBlank() || folderId.isBlank()) return
+        val key = userEmail.trim().lowercase()
+        val cleanId = folderId.trim()
+        val cleanName = folderName.trim().ifBlank { target.defaultFolderName }
+        drivePrefs.edit()
+            .putString("folder_id_${target.key}_$key", cleanId)
+            .putString("folder_name_${target.key}_$key", cleanName)
+            .apply()
+        _driveTypedFolders.value = _driveTypedFolders.value + (target to (cleanId to cleanName))
+        // Keep main cloud drive connection in sync (preferring Video folder or when empty)
+        if (target == DriveFolderTarget.VIDEO || resolvedDriveFolderId() == null) {
+            saveDriveConnection(cleanId, cleanName)
+        }
     }
 
     fun saveDriveConnection(folderId: String, folderName: String) {
@@ -2139,75 +2237,77 @@ class AppViewModel(
             _isUploadingMedia.value = true
             _mediaUploadProgress.value = 0f
             _mediaUploadStatusText.value = null
+            try {
+                val localRes = pdfRepo.importPdf(pdfUri, title)
+                if (localRes.isFailure) {
+                    _toastMessage.value = currentStrings().pdfImportError
+                    return@launch
+                }
+                val pdf = localRes.getOrThrow()
+                var coverThumb = ""
+                if (imageUri != null) {
+                    coverThumb = runCatching { cloudinaryRepo.createTinyImageThumbBase64(imageUri) }.getOrDefault("")
+                }
+                if (coverThumb.isBlank()) {
+                    coverThumb = runCatching { pdfRepo.createTinyCoverBase64(pdf) }.getOrDefault("")
+                }
 
-            val localRes = pdfRepo.importPdf(pdfUri, title)
-            if (localRes.isFailure) {
+                val localPdfFile = pdfRepo.getPdfFile(pdf.fileName)
+                val driveToken = ensureDriveToken(forceRefresh = false)
+                val authorName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+
+                if (driveToken.isNullOrBlank()) {
+                    _toastMessage.value = "Биринчи Настройкадан Google Дискти туташтырыңыз."
+                    return@launch
+                }
+
+                val pdfTotalBytes = localPdfFile.length()
+                _mediaUploadStatusText.value = formatUploadProgressText(0f, pdfTotalBytes)
+                val upRes = driveRepo.uploadWithFolderRecovery(
+                    accessToken = driveToken,
+                    file = localPdfFile,
+                    mimeType = "application/pdf",
+                    displayName = "${title.ifBlank { "book" }}.pdf",
+                    savedFolderId = resolvedDriveFolderId(DriveFolderTarget.PDF),
+                    fallbackFolderName = DriveFolderTarget.PDF.defaultFolderName,
+                    mediaTypeTag = DriveFolderTarget.PDF.mediaTypeTag,
+                    onFolderRecovered = { folder -> saveTypedDriveFolder(DriveFolderTarget.PDF, folder.id, folder.name) },
+                    onTokenRefresh = { ensureDriveToken(forceRefresh = true) }
+                ) { p ->
+                    _mediaUploadProgress.value = p
+                    _mediaUploadStatusText.value = formatUploadProgressText(p, pdfTotalBytes)
+                }
+                if (upRes.isSuccess) {
+                    val fileId = upRes.getOrThrow().id
+                    val publish = cloudV4Repo.publishDrivePdf(
+                        pdfId = pdf.id,
+                        title = title,
+                        description = description,
+                        previewText = previewText,
+                        priceKgs = priceKgs,
+                        freePreviewPages = freePreviewPages,
+                        driveFileId = fileId,
+                        driveOwnerEmail = userEmail,
+                        pageCount = pdf.pageCount.coerceAtLeast(1),
+                        fileSizeBytes = localPdfFile.length(),
+                        coverThumbBase64 = coverThumb,
+                        language = language,
+                        isAdultContent = isAdult,
+                        uploadedByName = authorName
+                    )
+                    _toastMessage.value = if (publish.isSuccess) currentExtended().studioPublishedToast
+                    else formatUploadError(publish.exceptionOrNull() ?: Exception("Firestore error"))
+                } else {
+                    _toastMessage.value = formatUploadError(upRes.exceptionOrNull() ?: Exception("Drive upload error"))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _toastMessage.value = formatUploadError(t)
+            } finally {
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
                 _mediaUploadStatusText.value = null
-                _toastMessage.value = currentStrings().pdfImportError
-                return@launch
-            }
-            val pdf = localRes.getOrThrow()
-            var coverThumb = ""
-            if (imageUri != null) {
-                coverThumb = cloudinaryRepo.createTinyImageThumbBase64(imageUri)
-            }
-            if (coverThumb.isBlank()) coverThumb = pdfRepo.createTinyCoverBase64(pdf)
-
-            val localPdfFile = pdfRepo.getPdfFile(pdf.fileName)
-            val driveToken = _driveAccessToken.value
-            val authorName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
-
-            if (driveToken.isNullOrBlank()) {
-                _isUploadingMedia.value = false
-                _mediaUploadProgress.value = null
-                _mediaUploadStatusText.value = null
-                _toastMessage.value = "Биринчи Google Дискти туташтырыңыз."
-                return@launch
-            }
-
-            val pdfTotalBytes = localPdfFile.length()
-            _mediaUploadStatusText.value = formatUploadProgressText(0f, pdfTotalBytes)
-            val upRes = driveRepo.uploadWithFolderRecovery(
-                accessToken = driveToken,
-                file = localPdfFile,
-                mimeType = "application/pdf",
-                displayName = "${title.ifBlank { "book" }}.pdf",
-                savedFolderId = resolvedDriveFolderId(),
-                onFolderRecovered = { folder -> saveDriveConnection(folder.id, folder.name) }
-            ) { p ->
-                _mediaUploadProgress.value = p
-                _mediaUploadStatusText.value = formatUploadProgressText(p, pdfTotalBytes)
-            }
-            if (upRes.isSuccess) {
-                val fileId = upRes.getOrThrow().id
-                val publish = cloudV4Repo.publishDrivePdf(
-                    pdfId = pdf.id,
-                    title = title,
-                    description = description,
-                    previewText = previewText,
-                    priceKgs = priceKgs,
-                    freePreviewPages = freePreviewPages,
-                    driveFileId = fileId,
-                    driveOwnerEmail = userEmail,
-                    pageCount = pdf.pageCount.coerceAtLeast(1),
-                    fileSizeBytes = localPdfFile.length(),
-                    coverThumbBase64 = coverThumb,
-                    language = language,
-                    isAdultContent = isAdult,
-                    uploadedByName = authorName
-                )
-                _isUploadingMedia.value = false
-                _mediaUploadProgress.value = null
-                _mediaUploadStatusText.value = null
-                _toastMessage.value = if (publish.isSuccess) currentExtended().studioPublishedToast
-                else formatUploadError(publish.exceptionOrNull() ?: Exception("Firestore error"))
-            } else {
-                _isUploadingMedia.value = false
-                _mediaUploadProgress.value = null
-                _mediaUploadStatusText.value = null
-                _toastMessage.value = formatUploadError(upRes.exceptionOrNull() ?: Exception("Drive upload error"))
             }
         }
     }
@@ -2229,73 +2329,84 @@ class AppViewModel(
             _isUploadingMedia.value = true
             _mediaUploadProgress.value = 0f
             _mediaUploadStatusText.value = null
+            try {
+                val driveToken = ensureDriveToken(forceRefresh = false)
+                if (driveToken.isNullOrBlank()) {
+                    _toastMessage.value = "Биринчи Настройкадан Google Дискти туташтырыңыз."
+                    return@launch
+                }
 
-            val driveToken = _driveAccessToken.value
-            if (driveToken.isNullOrBlank()) {
+                _mediaUploadStatusText.value = "Жүктөө башталууда..."
+                val info = cloudinaryRepo.inspectMediaUri(videoUri).getOrNull()
+                val ext = info?.extension?.ifBlank { "mp4" } ?: "mp4"
+                val mime = info?.mimeType?.ifBlank { "video/mp4" } ?: "video/mp4"
+                val knownSize = info?.sizeBytes ?: -1L
+                val maxAllowedBytes = 10L * 1024L * 1024L * 1024L // 10 GB
+                if (knownSize > maxAllowedBytes) {
+                    _toastMessage.value = "Видео өлчөмү 10 GBдан ашпашы керек."
+                    return@launch
+                }
+
+                var coverThumb = ""
+                if (coverImageUri != null) {
+                    coverThumb = runCatching { cloudinaryRepo.createTinyImageThumbBase64(coverImageUri) }.getOrDefault("")
+                }
+
+                val videoId = "vid_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+                val authorName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+
+                _mediaUploadStatusText.value = formatUploadProgressText(0f, knownSize)
+                val upRes = driveRepo.uploadUriWithFolderRecovery(
+                    accessToken = driveToken,
+                    uri = videoUri,
+                    knownSizeBytes = knownSize,
+                    mimeType = mime,
+                    displayName = "${title.ifBlank { "video" }}.$ext",
+                    savedFolderId = resolvedDriveFolderId(DriveFolderTarget.VIDEO),
+                    fallbackFolderName = DriveFolderTarget.VIDEO.defaultFolderName,
+                    mediaTypeTag = DriveFolderTarget.VIDEO.mediaTypeTag,
+                    onFolderRecovered = { folder -> saveTypedDriveFolder(DriveFolderTarget.VIDEO, folder.id, folder.name) },
+                    onTokenRefresh = { ensureDriveToken(forceRefresh = true) }
+                ) { p, _, total, speed ->
+                    _mediaUploadProgress.value = p
+                    _mediaUploadStatusText.value = formatUploadProgressText(p, total, speed)
+                }
+                val uploadedSize = upRes.getOrNull()?.sizeBytes ?: maxOf(knownSize, 0L)
+                val publishResult: Result<Unit> = upRes.fold(
+                    onSuccess = { drvFile ->
+                        cloudV4Repo.publishDriveVideo(
+                            videoId = videoId,
+                            title = title,
+                            description = description,
+                            previewText = previewText,
+                            priceKgs = priceKgs,
+                            driveFileId = drvFile.id,
+                            driveOwnerEmail = userEmail,
+                            fileSizeBytes = drvFile.sizeBytes.takeIf { it > 0L } ?: uploadedSize,
+                            durationSec = 0,
+                            coverThumbBase64 = coverThumb,
+                            language = language,
+                            isAdultContent = isAdult,
+                            videoFormat = safeFormat,
+                            uploadedByName = authorName
+                        )
+                    },
+                    onFailure = { Result.failure(it) }
+                )
+
+                if (publishResult.isSuccess) {
+                    _toastMessage.value = currentExtended().studioPublishedToast
+                } else {
+                    _toastMessage.value = formatUploadError(publishResult.exceptionOrNull() ?: Exception("Upload error"), uploadedSize)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _toastMessage.value = formatUploadError(t)
+            } finally {
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
                 _mediaUploadStatusText.value = null
-                _toastMessage.value = "Биринчи Google Дискти туташтырыңыз."
-                return@launch
-            }
-
-            _mediaUploadStatusText.value = "Жүктөө башталууда..."
-            val info = cloudinaryRepo.inspectMediaUri(videoUri).getOrNull()
-            val ext = info?.extension?.ifBlank { "mp4" } ?: "mp4"
-            val mime = info?.mimeType?.ifBlank { "video/mp4" } ?: "video/mp4"
-            val knownSize = info?.sizeBytes ?: -1L
-
-            var coverThumb = ""
-            if (coverImageUri != null) {
-                coverThumb = cloudinaryRepo.createTinyImageThumbBase64(coverImageUri)
-            }
-
-            val videoId = "vid_${UUID.randomUUID().toString().replace("-", "").take(12)}"
-            val authorName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
-
-            _mediaUploadStatusText.value = formatUploadProgressText(0f, knownSize)
-            val upRes = driveRepo.uploadUriWithFolderRecovery(
-                accessToken = driveToken,
-                uri = videoUri,
-                knownSizeBytes = knownSize,
-                mimeType = mime,
-                displayName = "${title.ifBlank { "video" }}.$ext",
-                savedFolderId = resolvedDriveFolderId(),
-                onFolderRecovered = { folder -> saveDriveConnection(folder.id, folder.name) }
-            ) { p, _, total, speed ->
-                _mediaUploadProgress.value = p
-                _mediaUploadStatusText.value = formatUploadProgressText(p, total, speed)
-            }
-            val uploadedSize = upRes.getOrNull()?.sizeBytes ?: maxOf(knownSize, 0L)
-            val publishResult: Result<Unit> = upRes.fold(
-                onSuccess = { drvFile ->
-                    cloudV4Repo.publishDriveVideo(
-                        videoId = videoId,
-                        title = title,
-                        description = description,
-                        previewText = previewText,
-                        priceKgs = priceKgs,
-                        driveFileId = drvFile.id,
-                        driveOwnerEmail = userEmail,
-                        fileSizeBytes = drvFile.sizeBytes.takeIf { it > 0L } ?: uploadedSize,
-                        durationSec = 0,
-                        coverThumbBase64 = coverThumb,
-                        language = language,
-                        isAdultContent = isAdult,
-                        videoFormat = safeFormat,
-                        uploadedByName = authorName
-                    )
-                },
-                onFailure = { Result.failure(it) }
-            )
-
-            _isUploadingMedia.value = false
-            _mediaUploadProgress.value = null
-            _mediaUploadStatusText.value = null
-            if (publishResult.isSuccess) {
-                _toastMessage.value = currentExtended().studioPublishedToast
-            } else {
-                _toastMessage.value = formatUploadError(publishResult.exceptionOrNull() ?: Exception("Upload error"), uploadedSize)
             }
         }
     }
@@ -2748,82 +2859,88 @@ class AppViewModel(
         if (!isAdmin || _isUploadingMedia.value) return
         viewModelScope.launch {
             _isUploadingMedia.value = true
-            _mediaUploadProgress.value = 0.1f
-            val coverThumb = coverImageUri?.let { cloudinaryRepo.createTinyImageThumbBase64(it) }.orEmpty()
-            val audioId = "aud_${UUID.randomUUID().toString().replace("-", "").take(12)}"
-            var finalDriveId = driveFileId.trim()
-            var finalUrl = if (finalDriveId.isNotBlank()) GoogleDriveRepository.buildDownloadUrl(finalDriveId) else ""
-            var finalSize = 0L
+            _mediaUploadProgress.value = 0f
+            _mediaUploadStatusText.value = null
+            try {
+                val coverThumb = coverImageUri?.let {
+                    runCatching { cloudinaryRepo.createTinyImageThumbBase64(it) }.getOrDefault("")
+                }.orEmpty()
+                val audioId = "aud_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+                var finalDriveId = driveFileId.trim()
+                var finalUrl = if (finalDriveId.isNotBlank()) GoogleDriveRepository.buildDownloadUrl(finalDriveId) else ""
+                var finalSize = 0L
 
-            if (finalDriveId.isBlank() && audioUri != null) {
-                val token = _driveAccessToken.value
-                if (token.isNullOrBlank()) {
-                    _isUploadingMedia.value = false
-                    _mediaUploadProgress.value = null
-                    _mediaUploadStatusText.value = null
-                    _toastMessage.value = "Биринчи Google Дискти туташтырыңыз."
+                if (finalDriveId.isBlank() && audioUri != null) {
+                    val token = ensureDriveToken(forceRefresh = false)
+                    if (token.isNullOrBlank()) {
+                        _toastMessage.value = "Биринчи Настройкадан Google Дискти туташтырыңыз."
+                        return@launch
+                    }
+                    _mediaUploadStatusText.value = "Жүктөө башталууда..."
+                    val info = cloudinaryRepo.inspectMediaUri(audioUri).getOrNull()
+                    val ext = info?.extension?.ifBlank { "mp3" } ?: "mp3"
+                    val mime = info?.mimeType?.ifBlank { "audio/mpeg" } ?: "audio/mpeg"
+                    val knownSize = info?.sizeBytes ?: -1L
+                    _mediaUploadStatusText.value = formatUploadProgressText(0f, knownSize)
+                    val up = driveRepo.uploadUriWithFolderRecovery(
+                        accessToken = token,
+                        uri = audioUri,
+                        knownSizeBytes = knownSize,
+                        mimeType = mime,
+                        displayName = "${title.ifBlank { "audio" }}.$ext",
+                        savedFolderId = resolvedDriveFolderId(DriveFolderTarget.AUDIO),
+                        fallbackFolderName = DriveFolderTarget.AUDIO.defaultFolderName,
+                        mediaTypeTag = DriveFolderTarget.AUDIO.mediaTypeTag,
+                        onFolderRecovered = { folder -> saveTypedDriveFolder(DriveFolderTarget.AUDIO, folder.id, folder.name) },
+                        onTokenRefresh = { ensureDriveToken(forceRefresh = true) }
+                    ) { p, _, total, speed ->
+                        _mediaUploadProgress.value = p
+                        _mediaUploadStatusText.value = formatUploadProgressText(p, total, speed)
+                    }
+                    if (up.isSuccess) {
+                        val drvFile = up.getOrThrow()
+                        finalDriveId = drvFile.id
+                        finalSize = drvFile.sizeBytes.takeIf { it > 0L } ?: maxOf(knownSize, 0L)
+                        finalUrl = GoogleDriveRepository.buildDownloadUrl(finalDriveId)
+                    } else {
+                        _toastMessage.value = formatUploadError(up.exceptionOrNull() ?: Exception("Drive audio error"))
+                        return@launch
+                    }
+                }
+
+                if (finalUrl.isBlank() && finalDriveId.isBlank()) {
+                    _toastMessage.value = currentExtended().studioUploadFailed
                     return@launch
                 }
-                _mediaUploadStatusText.value = "Жүктөө башталууда..."
-                val info = cloudinaryRepo.inspectMediaUri(audioUri).getOrNull()
-                val ext = info?.extension?.ifBlank { "mp3" } ?: "mp3"
-                val mime = info?.mimeType?.ifBlank { "audio/mpeg" } ?: "audio/mpeg"
-                val knownSize = info?.sizeBytes ?: -1L
-                _mediaUploadStatusText.value = formatUploadProgressText(0f, knownSize)
-                val up = driveRepo.uploadUriWithFolderRecovery(
-                    accessToken = token,
-                    uri = audioUri,
-                    knownSizeBytes = knownSize,
-                    mimeType = mime,
-                    displayName = "${title.ifBlank { "audio" }}.$ext",
-                    savedFolderId = resolvedDriveFolderId(),
-                    onFolderRecovered = { folder -> saveDriveConnection(folder.id, folder.name) }
-                ) { p, _, total, speed ->
-                    _mediaUploadProgress.value = p
-                    _mediaUploadStatusText.value = formatUploadProgressText(p, total, speed)
-                }
-                if (up.isSuccess) {
-                    val drvFile = up.getOrThrow()
-                    finalDriveId = drvFile.id
-                    finalSize = drvFile.sizeBytes.takeIf { it > 0L } ?: maxOf(knownSize, 0L)
-                    finalUrl = GoogleDriveRepository.buildDownloadUrl(finalDriveId)
-                } else {
-                    _isUploadingMedia.value = false
-                    _mediaUploadProgress.value = null
-                    _mediaUploadStatusText.value = null
-                    _toastMessage.value = formatUploadError(up.exceptionOrNull() ?: Exception("Drive audio error"))
-                    return@launch
-                }
-            }
 
-            if (finalUrl.isBlank() && finalDriveId.isBlank()) {
+                val res = cloudV4Repo.publishSharedAudio(
+                    audioId = audioId,
+                    title = title,
+                    description = description,
+                    previewText = previewText,
+                    priceKgs = priceKgs,
+                    audioUrl = finalUrl,
+                    driveFileId = finalDriveId,
+                    driveOwnerEmail = if (finalDriveId.isNotBlank()) userEmail else "",
+                    durationSec = 0,
+                    fileSizeBytes = finalSize,
+                    coverImageUrl = "",
+                    coverThumbBase64 = coverThumb,
+                    language = language,
+                    isAdultContent = isAdult,
+                    uploadedByName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+                )
+                _toastMessage.value = if (res.isSuccess) currentExtended().studioPublishedToast
+                else formatUploadError(res.exceptionOrNull() ?: Exception("Audio publish error"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                _toastMessage.value = formatUploadError(t)
+            } finally {
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
-                _toastMessage.value = currentExtended().studioUploadFailed
-                return@launch
+                _mediaUploadStatusText.value = null
             }
-
-            val res = cloudV4Repo.publishSharedAudio(
-                audioId = audioId,
-                title = title,
-                description = description,
-                previewText = previewText,
-                priceKgs = priceKgs,
-                audioUrl = finalUrl,
-                driveFileId = finalDriveId,
-                driveOwnerEmail = if (finalDriveId.isNotBlank()) userEmail else "",
-                durationSec = 0,
-                fileSizeBytes = finalSize,
-                coverImageUrl = "",
-                coverThumbBase64 = coverThumb,
-                language = language,
-                isAdultContent = isAdult,
-                uploadedByName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
-            )
-            _isUploadingMedia.value = false
-            _mediaUploadProgress.value = null
-            _toastMessage.value = if (res.isSuccess) currentExtended().studioPublishedToast
-            else formatUploadError(res.exceptionOrNull() ?: Exception("Audio publish error"))
         }
     }
 
@@ -3338,7 +3455,8 @@ class AppViewModel(
         val adminRoles: List<AdminRoleItem>,
         val driveConnections: List<DriveConnectionItem>,
         val driveAccessToken: String?,
-        val adminOpenedFromChatHub: Boolean
+        val adminOpenedFromChatHub: Boolean,
+        val driveTypedFolders: Map<DriveFolderTarget, Pair<String, String>>
     )
 
     private data class V2CombinedTail(

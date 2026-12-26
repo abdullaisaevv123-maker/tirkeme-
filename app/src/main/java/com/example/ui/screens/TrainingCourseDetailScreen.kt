@@ -178,19 +178,31 @@ fun TrainingCourseDetailScreen(
                     IconButton(onClick = onBack, modifier = Modifier.testTag("course_detail_back")) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.back)
                     }
+                },
+                actions = {
+                    if (isAdmin) {
+                        IconButton(
+                            onClick = { showAddDialog = true },
+                            modifier = Modifier.size(48.dp).testTag("course_add_module_fab")
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Add,
+                                        contentDescription = "Add module",
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             )
-        },
-        floatingActionButton = {
-            if (isAdmin) {
-                FloatingActionButton(
-                    onClick = { showAddDialog = true },
-                    shape = CircleShape,
-                    modifier = Modifier.padding(bottom = 84.dp).testTag("course_add_module_fab")
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = "Add module")
-                }
-            }
         }
     ) { innerPadding ->
         Column(
