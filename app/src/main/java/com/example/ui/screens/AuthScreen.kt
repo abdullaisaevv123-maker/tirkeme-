@@ -32,20 +32,34 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,6 +90,8 @@ import com.example.data.AppLanguage
 import com.example.data.FirebaseSafety
 import com.example.data.LocalAppStrings
 import com.example.data.LocalNewsStrings
+import com.example.data.SavedAccountEntry
+import com.example.data.SavedAccountsCodec
 import com.example.ui.components.PillBadge
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -326,6 +342,10 @@ fun AuthScreen(
     selectedLanguage: AppLanguage,
     onLanguageChange: (AppLanguage) -> Unit,
     firebaseReady: Boolean = true,
+    savedAccounts: List<SavedAccountEntry> = emptyList(),
+    skipAutoSignIn: Boolean = false,
+    onRemoveSavedAccount: (String) -> Unit = {},
+    onResetSavedAccountPassword: (String, String) -> Unit = { _, _ -> },
     onAuthSuccess: () -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -344,8 +364,35 @@ fun AuthScreen(
     var errorMessage by remember(firebaseReady, selectedLanguage) {
         mutableStateOf(if (!firebaseReady) firebaseMissingMessage else null)
     }
+    var pendingPasswordAccount by remember { mutableStateOf<SavedAccountEntry?>(null) }
+    var resetPasswordAccount by remember { mutableStateOf<SavedAccountEntry?>(null) }
+    var unlockPasswordInput by remember { mutableStateOf("") }
+    var unlockPasswordVisible by remember { mutableStateOf(false) }
+    var unlockPasswordError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(firebaseReady) {
+    val startGoogleSignIn: (onVerified: (() -> Unit)?) -> Unit = { onVerified ->
+        errorMessage = null
+        isLoading = true
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = {
+                isLoading = false
+                if (onVerified != null) onVerified() else onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                isLoading = false
+                errorMessage = msg.ifBlank { s.authErrorGeneric }
+            },
+            scope = scope,
+            onAuthCancelled = {
+                isLoading = false
+                errorMessage = s.authCancelled
+            }
+        )
+    }
+
+    LaunchedEffect(firebaseReady, skipAutoSignIn) {
         if (firebaseReady) {
             val pending = runCatching { FirebaseSafety.authOrNull(context)?.pendingAuthResult }.getOrNull()
             if (pending != null) {
@@ -365,13 +412,15 @@ fun AuthScreen(
                     isLoading = false
                 }
             }
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = onAuthSuccess,
-                onUnauthenticated = {},
-                scope = scope
-            )
+            if (!skipAutoSignIn && savedAccounts.isEmpty()) {
+                attemptAutoSignIn(
+                    context = context,
+                    credentialManager = credentialManager,
+                    onAuthSuccess = onAuthSuccess,
+                    onUnauthenticated = {},
+                    scope = scope
+                )
+            }
         }
     }
 
@@ -390,22 +439,7 @@ fun AuthScreen(
                 .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Language selector right on Auth Screen
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AppLanguage.entries.forEach { lang ->
-                    FilterChip(
-                        selected = selectedLanguage == lang,
-                        onClick = { onLanguageChange(lang) },
-                        label = { Text(lang.nativeLabel) },
-                        modifier = Modifier.testTag("auth_lang_${lang.name.lowercase()}")
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(10.dp))
 
             // Hero artwork card
             Box(
@@ -475,29 +509,121 @@ fun AuthScreen(
 
             Spacer(Modifier.height(24.dp))
 
+            if (savedAccounts.isNotEmpty()) {
+                val savedTitle = when (selectedLanguage) {
+                    AppLanguage.KY -> "Сакталган аккаунттар"
+                    AppLanguage.RU -> "Сохранённые аккаунты"
+                    AppLanguage.UZ -> "Saqlangan akkauntlar"
+                }
+                val quickEnterLabel = when (selectedLanguage) {
+                    AppLanguage.KY -> "Кирүү"
+                    AppLanguage.RU -> "Войти"
+                    AppLanguage.UZ -> "Kirish"
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = savedTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    savedAccounts.forEach { acc ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !isLoading) {
+                                    if (acc.hasAppPassword) {
+                                        unlockPasswordInput = ""
+                                        unlockPasswordError = null
+                                        pendingPasswordAccount = acc
+                                    } else {
+                                        startGoogleSignIn(null)
+                                    }
+                                }
+                                .testTag("saved_account_${acc.email}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = acc.avatarInitial,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = acc.displayName.ifBlank { acc.email.substringBefore('@') },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = acc.email,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (acc.hasAppPassword) {
+                                            Icon(
+                                                Icons.Outlined.Lock,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                PillBadge(
+                                    text = quickEnterLabel,
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                                IconButton(
+                                    onClick = { onRemoveSavedAccount(acc.email) },
+                                    modifier = Modifier.testTag("remove_saved_account_${acc.email}")
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Close,
+                                        contentDescription = "Remove",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
             // Primary Google Sign-In button
             Button(
-                onClick = {
-                    errorMessage = null
-                    isLoading = true
-                    onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = credentialManager,
-                        onAuthSuccess = {
-                            isLoading = false
-                            onAuthSuccess()
-                        },
-                        onAuthError = { msg ->
-                            isLoading = false
-                            errorMessage = msg.ifBlank { s.authErrorGeneric }
-                        },
-                        scope = scope,
-                        onAuthCancelled = {
-                            isLoading = false
-                            errorMessage = s.authCancelled
-                        }
-                    )
-                },
+                onClick = { startGoogleSignIn(null) },
                 enabled = !isLoading,
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -520,7 +646,16 @@ fun AuthScreen(
                 } else {
                     Icon(Icons.Outlined.AccountCircle, contentDescription = null)
                     Spacer(Modifier.width(10.dp))
-                    Text(s.authGoogleButton, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (savedAccounts.isNotEmpty()) {
+                            when (selectedLanguage) {
+                                AppLanguage.KY -> "Башка Google аккаунт менен кирүү"
+                                AppLanguage.RU -> "Войти через другой Google аккаунт"
+                                AppLanguage.UZ -> "Boshqa Google akkaunt bilan kirish"
+                            }
+                        } else s.authGoogleButton,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
@@ -633,5 +768,193 @@ fun AuthScreen(
                 }
             }
         }
+    }
+
+    // Optional App Password unlock dialog for saved accounts
+    pendingPasswordAccount?.let { acc ->
+        AlertDialog(
+            onDismissRequest = { pendingPasswordAccount = null },
+            icon = { Icon(Icons.Outlined.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = {
+                Text(
+                    when (selectedLanguage) {
+                        AppLanguage.KY -> "Сырсөз менен кирүү"
+                        AppLanguage.RU -> "Вход по паролю"
+                        AppLanguage.UZ -> "Parol bilan kirish"
+                    }
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = acc.email,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = unlockPasswordInput,
+                        onValueChange = { unlockPasswordInput = it.take(32); unlockPasswordError = null },
+                        label = {
+                            Text(
+                                when (selectedLanguage) {
+                                    AppLanguage.KY -> "Сырсөз"
+                                    AppLanguage.RU -> "Пароль"
+                                    AppLanguage.UZ -> "Parol"
+                                }
+                            )
+                        },
+                        singleLine = true,
+                        isError = unlockPasswordError != null,
+                        supportingText = unlockPasswordError?.let { msg -> { Text(msg) } },
+                        visualTransformation = if (unlockPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { unlockPasswordVisible = !unlockPasswordVisible }) {
+                                Icon(
+                                    if (unlockPasswordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = null
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("auth_unlock_password_input")
+                    )
+                    TextButton(
+                        onClick = {
+                            val target = acc
+                            pendingPasswordAccount = null
+                            startGoogleSignIn {
+                                val signedEmail = runCatching {
+                                    FirebaseSafety.authOrNull(context)?.currentUser?.email
+                                }.getOrNull().orEmpty()
+                                if (signedEmail.equals(target.email, ignoreCase = true)) {
+                                    resetPasswordAccount = target
+                                } else {
+                                    onAuthSuccess()
+                                }
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.End).testTag("auth_forgot_password_btn")
+                    ) {
+                        Text(
+                            when (selectedLanguage) {
+                                AppLanguage.KY -> "Сырсөздү унуттуңузбу?"
+                                AppLanguage.RU -> "Забыли пароль?"
+                                AppLanguage.UZ -> "Parolni unutdingizmi?"
+                            },
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (SavedAccountsCodec.verifyPassword(unlockPasswordInput, acc.passwordSaltB64, acc.passwordHashB64)) {
+                            pendingPasswordAccount = null
+                            startGoogleSignIn(null)
+                        } else {
+                            unlockPasswordError = when (selectedLanguage) {
+                                AppLanguage.KY -> "Сырсөз туура эмес"
+                                AppLanguage.RU -> "Неверный пароль"
+                                AppLanguage.UZ -> "Parol noto‘g‘ri"
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("auth_unlock_confirm_btn")
+                ) {
+                    Text(
+                        when (selectedLanguage) {
+                            AppLanguage.KY -> "Кирүү"
+                            AppLanguage.RU -> "Войти"
+                            AppLanguage.UZ -> "Kirish"
+                        }
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPasswordAccount = null }) {
+                    Text(s.cancel)
+                }
+            }
+        )
+    }
+
+    // Reset App Password dialog after Google identity re-verification
+    resetPasswordAccount?.let { acc ->
+        var newPass by remember { mutableStateOf("") }
+        var confirmPass by remember { mutableStateOf("") }
+        var resetErr by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = {
+                resetPasswordAccount = null
+                onAuthSuccess()
+            },
+            icon = { Icon(Icons.Outlined.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = {
+                Text(
+                    when (selectedLanguage) {
+                        AppLanguage.KY -> "Жаңы сырсөз коюу"
+                        AppLanguage.RU -> "Новый пароль"
+                        AppLanguage.UZ -> "Yangi parol qo‘yish"
+                    }
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = acc.email,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = newPass,
+                        onValueChange = { newPass = it.take(32); resetErr = null },
+                        label = { Text(if (selectedLanguage == AppLanguage.RU) "Новый пароль (мин. 4)" else "Жаңы сырсөз (кеминде 4)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = confirmPass,
+                        onValueChange = { confirmPass = it.take(32); resetErr = null },
+                        label = { Text(if (selectedLanguage == AppLanguage.RU) "Повторите пароль" else "Сырсөздү кайталаңыз") },
+                        singleLine = true,
+                        isError = resetErr != null,
+                        supportingText = resetErr?.let { msg -> { Text(msg) } },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when {
+                            newPass.length < 4 -> resetErr = if (selectedLanguage == AppLanguage.RU) "Минимум 4 символа" else "Кеминде 4 белги болушу керек"
+                            newPass != confirmPass -> resetErr = if (selectedLanguage == AppLanguage.RU) "Пароли не совпадают" else "Сырсөздөр дал келбейт"
+                            else -> {
+                                onResetSavedAccountPassword(acc.email, newPass)
+                                resetPasswordAccount = null
+                                onAuthSuccess()
+                            }
+                        }
+                    }
+                ) {
+                    Text(s.save)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        resetPasswordAccount = null
+                        onAuthSuccess()
+                    }
+                ) {
+                    Text(s.cancel)
+                }
+            }
+        )
     }
 }

@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit
 @OptIn(UnstableApi::class)
 object VideoPlayerCache {
     private const val MAX_CACHE_BYTES = 512L * 1024L * 1024L // 512 MB LRU video cache
-    private const val PRELOAD_BYTES = 2_621_440L // 2.5 MB head preload for instant start
+    private const val PRELOAD_BYTES = 4_194_304L // 4 MB head preload for instant start
 
     @Volatile
     private var cacheInstance: SimpleCache? = null
@@ -93,11 +93,12 @@ object VideoPlayerCache {
         val appCtx = context.applicationContext
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ if (fastStart) 12_000 else 20_000,
-                /* maxBufferMs = */ if (fastStart) 60_000 else 120_000,
-                /* bufferForPlaybackMs = */ if (fastStart) 1_500 else 2_000,
-                /* bufferForPlaybackAfterRebufferMs = */ if (fastStart) 4_000 else 6_000
+                /* minBufferMs = */ if (fastStart) 6_000 else 12_000,
+                /* maxBufferMs = */ if (fastStart) 45_000 else 90_000,
+                /* bufferForPlaybackMs = */ if (fastStart) 500 else 800,
+                /* bufferForPlaybackAfterRebufferMs = */ if (fastStart) 1_500 else 2_500
             )
+            .setBackBuffer(5_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 

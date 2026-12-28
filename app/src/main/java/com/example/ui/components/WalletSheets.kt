@@ -373,24 +373,30 @@ internal fun transferViaBankApp(
     context: Context,
     bank: PaymentBankItem,
     qrBitmap: Bitmap?,
-    v4: V4Strings
+    v4: V4Strings,
+    amountKgs: Int = 0
 ) {
-    copyBankAccountQuietly(context, bank.accountNumber)
-    val savedToGallery = if (qrBitmap != null && !qrBitmap.isRecycled) {
-        saveQrBitmapToGallery(
-            context = context,
-            bitmap = qrBitmap,
-            fileName = "QR_${sanitizeQrFileName(bank.name)}_${System.currentTimeMillis()}"
-        )
-    } else false
+    // Copy account number quietly (or amount if no account number is set)
+    val copyText = bank.accountNumber.ifBlank { if (amountKgs > 0) amountKgs.toString() else "" }
+    if (copyText.isNotBlank()) {
+        copyBankAccountQuietly(context, copyText)
+    }
 
+    val amountHint = if (amountKgs > 0) " • $amountKgs сом" else ""
+    val toastMsg = if (bank.accountNumber.isNotBlank()) {
+        "${bank.name}$amountHint — номур көчүрүлдү"
+    } else {
+        "${bank.name}$amountHint"
+    }
+
+    // Write QR to private app cache ONLY (do NOT pollute user's Gallery!)
     val qrUri = if (qrBitmap != null && !qrBitmap.isRecycled) {
         writeShareableQrPng(context, qrBitmap)
     } else null
 
     val pm = context.packageManager
 
-    // 1. Try handing the QR PNG directly to MBank if it accepts ACTION_SEND for image/png
+    // 1. Try handing the QR PNG directly to MBank via FileProvider cache URI
     if (qrUri != null) {
         val directShareIntent = buildQrShareIntent(qrUri, targetPackage = MBANK_PACKAGE)
         if (directShareIntent.resolveActivity(pm) != null) {
@@ -398,39 +404,29 @@ internal fun transferViaBankApp(
                 context.startActivity(directShareIntent)
             }.isSuccess
             if (started) {
-                Toast.makeText(
-                    context,
-                    if (savedToGallery) v4.transferQrSavedMbankToast else v4.transferOpenedMbankToast,
-                    Toast.LENGTH_LONG
-                ).show()
+                Toast.makeText(context, toastMsg, Toast.LENGTH_LONG).show()
                 return
             }
         }
     }
 
-    // 2. Otherwise launch MBank directly (QR is already saved at the top of Gallery + number copied)
-    val launchMbank = pm.getLaunchIntentForPackage(MBANK_PACKAGE)
-    if (launchMbank != null) {
-        launchMbank.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val started = runCatching {
-            context.startActivity(launchMbank)
-        }.isSuccess
-        if (started) {
-            Toast.makeText(
-                context,
-                if (savedToGallery) v4.transferQrSavedMbankToast else v4.transferOpenedMbankToast,
-                Toast.LENGTH_LONG
-            ).show()
+    // 2. Otherwise open the system Share sheet for the QR so user can pick ANY Kyrgyz bank app without saving to Gallery
+    if (qrUri != null) {
+        val chooser = Intent.createChooser(buildQrShareIntent(qrUri), "${v4.transferShareTitle}$amountHint").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        if (runCatching { context.startActivity(chooser) }.isSuccess) {
+            Toast.makeText(context, toastMsg, Toast.LENGTH_LONG).show()
             return
         }
     }
 
-    // 3. If MBank isn't installed, open the system Share sheet for the QR so user can pick any banking app
-    if (qrUri != null) {
-        val chooser = Intent.createChooser(buildQrShareIntent(qrUri), v4.transferShareTitle).apply {
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        if (runCatching { context.startActivity(chooser) }.isSuccess) {
+    // 3. Fallback: launch MBank directly if no QR bitmap exists
+    val launchMbank = pm.getLaunchIntentForPackage(MBANK_PACKAGE)
+    if (launchMbank != null) {
+        launchMbank.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(launchMbank) }.isSuccess) {
+            Toast.makeText(context, toastMsg, Toast.LENGTH_LONG).show()
             return
         }
     }

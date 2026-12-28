@@ -65,7 +65,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import java.util.Calendar
 import com.example.data.AppLanguage
 import com.example.data.CountryCheckResult
 import com.example.data.LocationCountryVerifier
@@ -94,7 +96,8 @@ fun OnboardingScreen(
         region: String,
         city: String,
         address: String
-    ) -> Unit
+    ) -> Unit,
+    onSetupOptionalAccountSecurity: (birthDate: String, optionalPassword: String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -102,7 +105,9 @@ fun OnboardingScreen(
     var step by remember { mutableIntStateOf(0) } // 0=Identity+Gender, 1=Country (verified)+Location
     val selectedLang = initialLanguage
     var name by remember { mutableStateOf(initialName.take(80)) }
+    var birthDateText by remember { mutableStateOf("") }
     var ageText by remember { mutableStateOf("") }
+    var optionalPassword by remember { mutableStateOf("") }
     var gender by remember { mutableStateOf("") } // "MALE" or "FEMALE"
     var selectedCountry by remember { mutableStateOf<SupportedCountry?>(null) }
     var region by remember { mutableStateOf("") }
@@ -249,6 +254,35 @@ fun OnboardingScreen(
                             modifier = Modifier.fillMaxWidth().testTag("onboard_name_input")
                         )
                         OutlinedTextField(
+                            value = birthDateText,
+                            onValueChange = { raw ->
+                                val filtered = raw.filter { it.isDigit() || it == '.' || it == '-' || it == '/' }.take(10)
+                                birthDateText = filtered
+                                val yearMatch = Regex("(\\d{4})").find(filtered)?.groupValues?.get(1)?.toIntOrNull()
+                                if (yearMatch != null) {
+                                    val nowYear = Calendar.getInstance().get(Calendar.YEAR)
+                                    val computed = nowYear - yearMatch
+                                    if (computed in 10..120) {
+                                        ageText = computed.toString()
+                                    }
+                                }
+                                showIdentityError = false
+                            },
+                            label = {
+                                Text(
+                                    when (selectedLang) {
+                                        AppLanguage.KY -> "Туулган күнү (мис. 15.05.1995)"
+                                        AppLanguage.RU -> "Дата рождения (напр. 15.05.1995)"
+                                        AppLanguage.UZ -> "Tug‘ilgan sana (mas. 15.05.1995)"
+                                    }
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("onboard_birthdate_input")
+                        )
+                        OutlinedTextField(
                             value = ageText,
                             onValueChange = { raw ->
                                 ageText = raw.filter { it.isDigit() }.take(3)
@@ -263,6 +297,24 @@ fun OnboardingScreen(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth().testTag("onboard_age_input")
+                        )
+                        OutlinedTextField(
+                            value = optionalPassword,
+                            onValueChange = { optionalPassword = it.take(32) },
+                            label = {
+                                Text(
+                                    when (selectedLang) {
+                                        AppLanguage.KY -> "Кирүү сырсөзү (кааласаңыз, мин. 4)"
+                                        AppLanguage.RU -> "Пароль входа (по желанию, мин. 4)"
+                                        AppLanguage.UZ -> "Kirish paroli (ixtiyoriy, kamida 4)"
+                                    }
+                                )
+                            },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("onboard_password_input")
                         )
                         Text(
                             text = v3.genderLabel,
@@ -541,6 +593,10 @@ fun OnboardingScreen(
                         if (isCountryMismatch) {
                             return@Button
                         }
+                        onSetupOptionalAccountSecurity(
+                            birthDateText.trim(),
+                            optionalPassword.trim()
+                        )
                         onComplete(
                             selectedLang,
                             name.trim(),

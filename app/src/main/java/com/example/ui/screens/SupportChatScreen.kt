@@ -70,6 +70,7 @@ import android.widget.Toast
 import com.example.data.LocalAppStrings
 import com.example.data.LocalSupportStrings
 import com.example.data.LocalV4Strings
+import com.example.data.LocalWalletStrings
 import com.example.data.PaymentBankItem
 import com.example.data.SupportMessageItem
 import com.example.data.SupportMessageRole
@@ -94,8 +95,11 @@ fun SupportChatScreen(
     thread: SupportThreadItem?,
     messages: List<SupportMessageItem>,
     paymentBanks: List<PaymentBankItem> = emptyList(),
+    balanceKgs: Long = 0L,
     hasPendingTopUp: Boolean = false,
     isSubmittingTopUp: Boolean = false,
+    incomingSharedPhotoUri: Uri? = null,
+    onConsumeSharedPhotoUri: () -> Unit = {},
     onSendMessage: (String) -> Unit,
     onSendPhoto: (Uri) -> Unit = {},
     onSendVoice: (audioBase64: String, durationSec: Int) -> Unit = { _, _ -> },
@@ -130,6 +134,12 @@ fun SupportChatScreen(
             pendingPhotoUri = null
             draft = ""
         }
+    }
+
+    LaunchedEffect(incomingSharedPhotoUri) {
+        val uri = incomingSharedPhotoUri ?: return@LaunchedEffect
+        pendingPhotoUri = uri
+        onConsumeSharedPhotoUri()
     }
 
     val totalScrollItems = messages.size + if (flowState.step != ChatTopUpStep.IDLE) 1 else 0
@@ -345,6 +355,62 @@ fun SupportChatScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(innerPadding)
         ) {
+            // Persistent Balance & Top-Up bar (stays visible every time user opens Tech Support)
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = LocalWalletStrings.current.walletBalanceLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                        )
+                        Text(
+                            text = "${balanceKgs} сом",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    if (!isWaitingForAdmin && !hasPendingTopUp && flowState.step == ChatTopUpStep.IDLE) {
+                        FilledTonalButton(
+                            onClick = {
+                                flowState = ChatTopUpFlowState(step = ChatTopUpStep.ASK_AMOUNT)
+                                draft = ""
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("support_header_topup_btn")
+                        ) {
+                            Icon(
+                                Icons.Outlined.QrCodeScanner,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(v4.walletTopUpActionBtn, fontWeight = FontWeight.Bold)
+                        }
+                    } else if (isWaitingForAdmin || hasPendingTopUp) {
+                        PillBadge(
+                            text = v4.walletTopUpFlowChecking,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
             if (messages.isEmpty() && flowState.step == ChatTopUpStep.IDLE) {
                 Box(
                     modifier = Modifier

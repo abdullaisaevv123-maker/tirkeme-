@@ -1015,24 +1015,10 @@ class AppViewModel(
     }
 
     private fun handleAdminSupportNotifications(list: List<SupportThreadItem>) {
-        if (!adminSupportAlertsInitialized) {
-            list.forEach { seenAdminSupportTimestamps[it.userId] = it.updatedAtMillis }
-            adminSupportAlertsInitialized = true
-            return
-        }
-        val sp = currentSupport()
-        list.forEach { thread ->
-            val prev = seenAdminSupportTimestamps[thread.userId] ?: 0L
-            seenAdminSupportTimestamps[thread.userId] = thread.updatedAtMillis
-            if (thread.hasUnreadForAdmin && thread.updatedAtMillis > prev) {
-                val who = thread.userName.ifBlank { thread.userEmail.substringBefore("@") }
-                fireLoudAlert(
-                    notificationId = ("sup_adm_${thread.userId}").hashCode(),
-                    title = sp.notifAdminNewMessageTitle,
-                    body = sp.notifAdminNewMessageBody(who)
-                )
-            }
-        }
+        // Keep admin loud alerts strictly for payment receipts (handleTopUpNotifications).
+        // Regular non-receipt chat messages stay silently reflected by the unread badge in Chat Hub.
+        list.forEach { seenAdminSupportTimestamps[it.userId] = it.updatedAtMillis }
+        adminSupportAlertsInitialized = true
     }
 
     private fun handleNewsNotifications(list: List<NewsItem>) {
@@ -1514,7 +1500,7 @@ class AppViewModel(
     }
 
     fun openWalletSheet() {
-        _isWalletSheetOpen.value = true
+        openSupportChat()
     }
 
     fun closeWalletSheet() {
@@ -1527,7 +1513,7 @@ class AppViewModel(
 
     fun openTopUpFromPaywall() {
         _paywallTarget.value = null
-        _isWalletSheetOpen.value = true
+        openSupportChat()
     }
 
     fun openPaywallForVideo(video: SharedVideoItem) {

@@ -36,19 +36,23 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Female
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Male
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.RestaurantMenu
+import androidx.compose.material.icons.outlined.SwitchAccount
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -133,6 +137,10 @@ fun ProfileScreen(
     onVibrationChange: (Boolean) -> Unit,
     onResetData: () -> Unit,
     onSignOut: () -> Unit,
+    onSwitchAccount: () -> Unit = onSignOut,
+    hasAppPassword: Boolean = false,
+    onSetAppPassword: (String) -> Unit = {},
+    onClearAppPassword: () -> Unit = {},
     onDriveAccessToken: (String) -> Unit = {},
     onDisconnectDrive: () -> Unit = {},
     onEnsureDriveFolder: suspend (String, String) -> Result<DriveFileSummary> = { _, _ -> Result.failure(IllegalStateException()) },
@@ -155,6 +163,8 @@ fun ProfileScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
+    var showAppPasswordDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(showSettingsSheet) {
         onSettingsOpenChanged(showSettingsSheet)
@@ -466,27 +476,99 @@ fun ProfileScreen(
                     }
                     HorizontalDivider()
 
-                    // Language group
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    // Compact Language picker row (opens neat dialog)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clickable { showLanguageDialog = true }
+                            .testTag("settings_language_row")
                     ) {
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(Icons.Outlined.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text(s.languageSection, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = s.languageSection,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = uiState.prefs.language.nativeLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Icon(
+                                Icons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            AppLanguage.entries.forEach { lang ->
-                                FilterChip(
-                                    selected = uiState.prefs.language == lang,
-                                    onClick = { onLanguageChange(lang) },
-                                    label = { Text(lang.nativeLabel, maxLines = 1) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                    }
+
+                    // Compact App Password Lock row
+                    val appPassLabel = when (uiState.prefs.language) {
+                        AppLanguage.KY -> "Колдонмо сырсөзү"
+                        AppLanguage.RU -> "Пароль входа"
+                        AppLanguage.UZ -> "Kirish paroli"
+                    }
+                    val appPassStatus = if (hasAppPassword) {
+                        when (uiState.prefs.language) {
+                            AppLanguage.KY -> "Күйүк"
+                            AppLanguage.RU -> "Вкл."
+                            AppLanguage.UZ -> "Yoq."
+                        }
+                    } else {
+                        when (uiState.prefs.language) {
+                            AppLanguage.KY -> "Коюлган эмес"
+                            AppLanguage.RU -> "Не задан"
+                            AppLanguage.UZ -> "Qo‘yilmagan"
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clickable { showAppPasswordDialog = true }
+                            .testTag("settings_app_password_row")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Outlined.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = appPassLabel,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = appPassStatus,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (hasAppPassword) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Icon(
+                                Icons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
 
@@ -621,12 +703,36 @@ fun ProfileScreen(
                         OutlinedButton(
                             onClick = {
                                 showSettingsSheet = false
+                                onSwitchAccount()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("switch_account_btn")
+                        ) {
+                            Icon(Icons.Outlined.SwitchAccount, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = when (uiState.prefs.language) {
+                                    AppLanguage.KY -> "Аккаунт алмаштыруу"
+                                    AppLanguage.RU -> "Сменить аккаунт"
+                                    AppLanguage.UZ -> "Akkauntni almashtirish"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showSettingsSheet = false
                                 onSignOut()
                             },
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sign_out_btn")
                         ) {
                             Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
@@ -637,6 +743,143 @@ fun ProfileScreen(
                 }
             }
         }
+    }
+
+    if (showLanguageDialog) {
+        AlertDialog(
+            onDismissRequest = { showLanguageDialog = false },
+            icon = { Icon(Icons.Outlined.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = { Text(s.languageSection) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AppLanguage.entries.forEach { lang ->
+                        val selected = uiState.prefs.language == lang
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onLanguageChange(lang)
+                                    showLanguageDialog = false
+                                }
+                                .testTag("settings_lang_option_${lang.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = lang.nativeLabel,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                if (selected) {
+                                    PillBadge(
+                                        text = "✓",
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLanguageDialog = false }) { Text(s.cancel) }
+            }
+        )
+    }
+
+    if (showAppPasswordDialog) {
+        var pass1 by remember { mutableStateOf("") }
+        var pass2 by remember { mutableStateOf("") }
+        var err by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showAppPasswordDialog = false },
+            icon = { Icon(Icons.Outlined.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = {
+                Text(
+                    when (uiState.prefs.language) {
+                        AppLanguage.KY -> if (hasAppPassword) "Сырсөздү жаңыртуу" else "Сырсөз коюу"
+                        AppLanguage.RU -> if (hasAppPassword) "Обновить пароль" else "Установить пароль"
+                        AppLanguage.UZ -> if (hasAppPassword) "Parolni yangilash" else "Parol qo‘yish"
+                    }
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = when (uiState.prefs.language) {
+                            AppLanguage.KY -> "Кийинки киргенде сакталган аккаунтту коргоо үчүн сырсөз (кеминде 4 белги)."
+                            AppLanguage.RU -> "Защитите сохранённый аккаунт локальным паролем входа (мин. 4 символа)."
+                            AppLanguage.UZ -> "Saqlangan akkauntni kirish paroli bilan himoyalang (kamida 4 belgi)."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = pass1,
+                        onValueChange = { pass1 = it.take(32); err = null },
+                        label = { Text(if (uiState.prefs.language == AppLanguage.RU) "Новый пароль" else "Жаңы сырсөз") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = pass2,
+                        onValueChange = { pass2 = it.take(32); err = null },
+                        label = { Text(if (uiState.prefs.language == AppLanguage.RU) "Повторите пароль" else "Сырсөздү кайталаңыз") },
+                        singleLine = true,
+                        isError = err != null,
+                        supportingText = err?.let { msg -> { Text(msg) } },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (hasAppPassword) {
+                        TextButton(
+                            onClick = {
+                                onClearAppPassword()
+                                showAppPasswordDialog = false
+                            }
+                        ) {
+                            Text(
+                                text = when (uiState.prefs.language) {
+                                    AppLanguage.KY -> "Сырсөздү өчүрүү"
+                                    AppLanguage.RU -> "Отключить пароль"
+                                    AppLanguage.UZ -> "Parolni o‘chirish"
+                                },
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when {
+                            pass1.length < 4 -> err = if (uiState.prefs.language == AppLanguage.RU) "Минимум 4 символа" else "Кеминде 4 белги болушу керек"
+                            pass1 != pass2 -> err = if (uiState.prefs.language == AppLanguage.RU) "Пароли не совпадают" else "Сырсөздөр дал келбейт"
+                            else -> {
+                                onSetAppPassword(pass1)
+                                showAppPasswordDialog = false
+                            }
+                        }
+                    }
+                ) { Text(s.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAppPasswordDialog = false }) { Text(s.cancel) }
+            }
+        )
     }
 
     if (showEditDialog) {

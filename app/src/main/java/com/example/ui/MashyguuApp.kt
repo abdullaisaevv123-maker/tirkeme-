@@ -3,6 +3,7 @@ package com.example.ui
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -72,7 +73,14 @@ fun MashyguuApp(
     viewModel: AppViewModel,
     userEmail: String,
     userDisplayName: String,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onSwitchAccount: () -> Unit = onSignOut,
+    hasAppPassword: Boolean = false,
+    onSetAppPassword: (String) -> Unit = {},
+    onClearAppPassword: () -> Unit = {},
+    onSetupOptionalAccountSecurity: (birthDate: String, optionalPassword: String) -> Unit = { _, _ -> },
+    incomingSharedReceiptUri: Uri? = null,
+    onConsumeSharedReceiptUri: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val timerState by viewModel.timerState.collectAsStateWithLifecycle()
@@ -108,14 +116,6 @@ fun MashyguuApp(
         if (target != uiState.activeTab) {
             isHomeArticleOpen = false
             isProfileSettingsOpen = false
-            if (target == AppTab.HOME) {
-                tabBackStack.clear()
-            } else {
-                if (tabBackStack.lastOrNull() != uiState.activeTab) {
-                    tabBackStack.add(uiState.activeTab)
-                    if (tabBackStack.size > 12) tabBackStack.removeAt(0)
-                }
-            }
             viewModel.selectTab(target)
         }
     }
@@ -149,6 +149,12 @@ fun MashyguuApp(
         viewModel.clearToast()
     }
 
+    LaunchedEffect(incomingSharedReceiptUri) {
+        if (incomingSharedReceiptUri != null) {
+            viewModel.openSupportChat()
+        }
+    }
+
     // Wait briefly for cloud prefs before flashing Onboarding to returning users
     if (!uiState.cloudPrefsLoaded && !uiState.prefs.onboardingCompleted) {
         Box(
@@ -170,7 +176,8 @@ fun MashyguuApp(
             onLanguagePreviewChange = { viewModel.setLanguage(it) },
             onComplete = { lang, name, age, gender, country, region, city, address ->
                 viewModel.completeOnboarding(lang, name, age, gender, country, region, city, address)
-            }
+            },
+            onSetupOptionalAccountSecurity = onSetupOptionalAccountSecurity
         )
         return
     }
@@ -271,13 +278,11 @@ fun MashyguuApp(
         uiState.purchasedFilter != null ||
         (uiState.isAdminStudioOpen && isAdmin)
 
-    // Tab back stack & double-back exit on HOME
+    // Instagram-style back navigation: from any non-Home tab root, jump straight to Home
     BackHandler(enabled = !isFullScreenOverlay) {
         if (uiState.activeTab != AppTab.HOME) {
-            val prev = if (tabBackStack.isNotEmpty()) {
-                tabBackStack.removeAt(tabBackStack.lastIndex)
-            } else AppTab.HOME
-            viewModel.selectTab(prev)
+            tabBackStack.clear()
+            viewModel.selectTab(AppTab.HOME)
         } else {
             val now = System.currentTimeMillis()
             if (now - lastBackPressMillis <= 2000L) {
@@ -363,10 +368,13 @@ fun MashyguuApp(
                     thread = uiState.userSupportThread,
                     messages = uiState.activeSupportMessages,
                     paymentBanks = uiState.paymentBanks,
+                    balanceKgs = uiState.wallet.balanceKgs,
                     hasPendingTopUp = uiState.topUpRequests.any {
                         it.userId == uiState.userId && it.status == com.example.data.TopUpStatus.PENDING
                     },
                     isSubmittingTopUp = uiState.isSubmittingTopUp,
+                    incomingSharedPhotoUri = incomingSharedReceiptUri,
+                    onConsumeSharedPhotoUri = onConsumeSharedReceiptUri,
                     onSendMessage = { viewModel.sendUserSupportMessage(it) },
                     onSendPhoto = { viewModel.sendUserSupportPhoto(it) },
                     onSendVoice = { b64, dur -> viewModel.sendUserSupportVoice(b64, dur) },
@@ -700,6 +708,10 @@ fun MashyguuApp(
                                 onVibrationChange = { viewModel.setVibrationEnabled(it) },
                                 onResetData = { viewModel.resetAllData() },
                                 onSignOut = onSignOut,
+                                onSwitchAccount = onSwitchAccount,
+                                hasAppPassword = hasAppPassword,
+                                onSetAppPassword = onSetAppPassword,
+                                onClearAppPassword = onClearAppPassword,
                                 onDriveAccessToken = { viewModel.setDriveAccessToken(it) },
                                 onDisconnectDrive = { viewModel.disconnectDriveAccount() },
                                 onEnsureDriveFolder = { tok, name -> viewModel.ensureDriveFolder(tok, name) },

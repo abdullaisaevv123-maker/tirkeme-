@@ -1,6 +1,9 @@
 package com.example
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -10,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -51,16 +55,40 @@ import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val sharedReceiptUriState = mutableStateOf<Uri?>(null)
+
+    private fun extractSharedImageUri(intent: Intent?): Uri? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        val type = intent.type.orEmpty()
+        if (!type.startsWith("image/")) return null
+        val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        // Validate content:// scheme only to prevent file:// or untrusted URI access
+        return uri?.takeIf { it.scheme.equals("content", ignoreCase = true) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractSharedImageUri(intent)?.let { sharedReceiptUriState.value = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         runCatching { enableEdgeToEdge() }
         runCatching { FirebaseSafety.ensureInitialized(applicationContext) }
+        extractSharedImageUri(intent)?.let { sharedReceiptUriState.value = it }
 
         setContent {
             val context = LocalContext.current
             val app = context.applicationContext as Application
             val prefsRepo = remember(app) { PreferencesRepository(app) }
             val localPrefs by prefsRepo.prefsFlow.collectAsStateWithLifecycle(initialValue = UserPrefs())
+            val savedAccounts by prefsRepo.savedAccountsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
             val scope = rememberCoroutineScope()
             val credentialManager = remember(context) {
                 runCatching { CredentialManager.create(context) }.getOrNull()
@@ -69,6 +97,8 @@ class MainActivity : ComponentActivity() {
             var currentUser by remember(firebaseAuth) {
                 mutableStateOf(runCatching { firebaseAuth?.currentUser }.getOrNull())
             }
+            var skipAutoSignIn by remember { mutableStateOf(false) }
+            val incomingSharedReceiptUri by sharedReceiptUriState
 
             DisposableEffect(firebaseAuth) {
                 if (firebaseAuth == null) {
@@ -117,7 +147,16 @@ class MainActivity : ComponentActivity() {
                                         scope.launch { prefsRepo.setLanguage(lang, markSelected = true) }
                                     },
                                     firebaseReady = firebaseAuth != null,
+                                    savedAccounts = savedAccounts,
+                                    skipAutoSignIn = skipAutoSignIn,
+                                    onRemoveSavedAccount = { targetEmail ->
+                                        scope.launch { prefsRepo.removeSavedAccount(targetEmail) }
+                                    },
+                                    onResetSavedAccountPassword = { targetEmail, newPassword ->
+                                        scope.launch { prefsRepo.setAppPasswordForEmail(targetEmail, newPassword) }
+                                    },
                                     onAuthSuccess = {
+                                        skipAutoSignIn = false
                                         currentUser = runCatching { firebaseAuth?.currentUser }.getOrNull()
                                     }
                                 )
@@ -129,12 +168,30 @@ class MainActivity : ComponentActivity() {
                 val user = currentUser!!
                 val uid = user.uid
                 val email = user.email.orEmpty()
+                LaunchedEffect(uid, email, user.displayName) {
+                    if (email.isNotBlank()) {
+                        prefsRepo.upsertSavedAccount(
+                            uid = uid,
+                            email = email,
+                            displayName = user.displayName.orEmpty()
+                        )
+                    }
+                }
+                val hasAppPassword = remember(savedAccounts, email) {
+                    savedAccounts.any { it.email.equals(email, ignoreCase = true) && it.hasAppPassword }
+                }
                 key(uid) {
                     val vm: AppViewModel = viewModel(
                         key = uid,
                         factory = AppViewModel.Factory(app, uid, email)
                     )
                     val uiState by vm.uiState.collectAsStateWithLifecycle()
+                    LaunchedEffect(uiState.prefs.displayName) {
+                        val name = uiState.prefs.displayName.ifBlank { user.displayName.orEmpty() }
+                        if (email.isNotBlank() && name.isNotBlank()) {
+                            prefsRepo.upsertSavedAccount(uid = uid, email = email, displayName = name)
+                        }
+                    }
                     MashyguuTheme(themeMode = uiState.prefs.themeMode) {
                         Surface(
                             modifier = Modifier.fillMaxSize(),
@@ -155,13 +212,45 @@ class MainActivity : ComponentActivity() {
                                     userEmail = email,
                                     userDisplayName = user.displayName.orEmpty(),
                                     onSignOut = {
+                                        skipAutoSignIn = true
                                         signOutUser(
                                             context = context,
                                             credentialManager = credentialManager,
                                             scope = scope,
                                             onComplete = { currentUser = null }
                                         )
-                                    }
+                                    },
+                                    onSwitchAccount = {
+                                        skipAutoSignIn = true
+                                        signOutUser(
+                                            context = context,
+                                            credentialManager = credentialManager,
+                                            scope = scope,
+                                            onComplete = { currentUser = null }
+                                        )
+                                    },
+                                    hasAppPassword = hasAppPassword,
+                                    onSetAppPassword = { newPass ->
+                                        scope.launch { prefsRepo.setAppPasswordForEmail(email, newPass) }
+                                    },
+                                    onClearAppPassword = {
+                                        scope.launch { prefsRepo.clearAppPasswordForEmail(email) }
+                                    },
+                                    onSetupOptionalAccountSecurity = { birthDate, optionalPass ->
+                                        scope.launch {
+                                            prefsRepo.upsertSavedAccount(
+                                                uid = uid,
+                                                email = email,
+                                                displayName = user.displayName.orEmpty(),
+                                                birthDate = birthDate
+                                            )
+                                            if (optionalPass.length >= 4) {
+                                                prefsRepo.setAppPasswordForEmail(email, optionalPass)
+                                            }
+                                        }
+                                    },
+                                    incomingSharedReceiptUri = incomingSharedReceiptUri,
+                                    onConsumeSharedReceiptUri = { sharedReceiptUriState.value = null }
                                 )
                             }
                         }

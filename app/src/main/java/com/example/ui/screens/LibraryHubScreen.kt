@@ -1,19 +1,23 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,15 +49,16 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.RestaurantMenu
-import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -353,6 +358,7 @@ fun LibraryHubScreen(
                         count = recipes.size,
                         icon = Icons.Outlined.RestaurantMenu,
                         accentColor = Color(0xFFEA580C),
+                        imageRes = R.drawable.img_lib_recipes,
                         onClick = { openTile(LibrarySubTab.RECIPES) },
                         testTag = "lib_subtab_recipes",
                         modifier = Modifier.weight(1f)
@@ -384,6 +390,7 @@ fun LibraryHubScreen(
                         count = exercises.size + 1,
                         icon = Icons.Outlined.Timer,
                         accentColor = Color(0xFFD97706),
+                        imageRes = R.drawable.img_lib_exercises,
                         onClick = { openTile(LibrarySubTab.EXERCISES) },
                         testTag = "lib_subtab_exercises",
                         modifier = Modifier.weight(1f)
@@ -985,20 +992,47 @@ private fun LongVideoPlayerScreen(
     onDeleteComment: (VideoCommentItem) -> Unit,
     onBack: () -> Unit
 ) {
-    BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val s = LocalAppStrings.current
     var cachedFile by remember(video.id) { mutableStateOf<File?>(null) }
     var directStreamUrl by remember(video.id) { mutableStateOf<String?>(null) }
     var fallbackToCache by remember(video.id) { mutableStateOf(false) }
     var isBuffering by remember(video.id) { mutableStateOf(true) }
+    var firstFrameRendered by remember(video.id) { mutableStateOf(false) }
     var progress by remember(video.id) { mutableFloatStateOf(0f) }
     var errorMsg by remember(video.id) { mutableStateOf<String?>(null) }
     var showComments by remember { mutableStateOf(false) }
-    var zoomScale by remember(video.id) { mutableFloatStateOf(1f) }
-    var panOffset by remember(video.id) { mutableStateOf(Offset.Zero) }
     var playbackSpeed by remember(video.id) { mutableFloatStateOf(1f) }
+    var showSpeedDialog by remember { mutableStateOf(false) }
+    var isFullscreen by remember(video.id) { mutableStateOf(false) }
+
+    BackHandler {
+        if (isFullscreen) {
+            isFullscreen = false
+        } else {
+            onBack()
+        }
+    }
+
+    // Apply landscape + immersive system bars when fullscreen is active, restore portrait on exit
+    DisposableEffect(activity, isFullscreen) {
+        val win = activity?.window
+        val controller = win?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        if (isFullscreen) {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
 
     val playbackUri: Uri? = remember(cachedFile, directStreamUrl) {
         cachedFile?.takeIf { it.exists() }?.let { Uri.fromFile(it) }
@@ -1009,7 +1043,7 @@ private fun LongVideoPlayerScreen(
         VideoPlayerCache.buildExoPlayer(
             context = context,
             repeatOne = false,
-            fastStart = false
+            fastStart = true
         )
     }
 
@@ -1053,6 +1087,11 @@ private fun LongVideoPlayerScreen(
                 isBuffering = playbackState == Player.STATE_BUFFERING
             }
 
+            override fun onRenderedFirstFrame() {
+                firstFrameRendered = true
+                isBuffering = false
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 if (directStreamUrl != null && !fallbackToCache) {
                     directStreamUrl = null
@@ -1077,244 +1116,184 @@ private fun LongVideoPlayerScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = video.title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("long_video_back")) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.back)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .padding(innerPadding)
+    val playerContent: @Composable (Modifier) -> Unit = { boxModifier ->
+        Box(
+            modifier = boxModifier
+                .background(Color.Black)
+                .clipToBounds(),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .background(Color.Black)
-                    .clipToBounds()
-                    .pointerInput(video.id) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            do {
-                                val event = awaitPointerEvent()
-                                val zoomChange = event.calculateZoom()
-                                val panChange = event.calculatePan()
-                                val activePointers = event.changes.count { it.pressed }
-                                if (activePointers >= 2 || (zoomScale > 1.02f && panChange != Offset.Zero)) {
-                                    val newScale = (zoomScale * zoomChange).coerceIn(1f, 3f)
-                                    zoomScale = newScale
-                                    panOffset = if (newScale > 1.02f) {
-                                        val maxX = size.width * (newScale - 1f) / 2f
-                                        val maxY = size.height * (newScale - 1f) / 2f
-                                        Offset(
-                                            x = (panOffset.x + panChange.x).coerceIn(-maxX, maxX),
-                                            y = (panOffset.y + panChange.y).coerceIn(-maxY, maxY)
-                                        )
-                                    } else {
-                                        Offset.Zero
-                                    }
-                                    event.changes.forEach { it.consume() }
-                                }
-                            } while (event.changes.any { it.pressed })
-                        }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                when {
-                    playbackUri != null -> {
-                        AndroidView(
-                            factory = { ctx ->
-                                (LayoutInflater.from(ctx).inflate(R.layout.view_player_texture, null) as PlayerView).apply {
-                                    player = exoPlayer
-                                    useController = true
-                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                    keepScreenOn = true
-                                    setShowRewindButton(true)
-                                    setShowFastForwardButton(true)
-                                    layoutParams = FrameLayout.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                }
-                            },
-                            update = { view ->
-                                if (view.player !== exoPlayer) view.player = exoPlayer
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    scaleX = zoomScale
-                                    scaleY = zoomScale
-                                    translationX = panOffset.x
-                                    translationY = panOffset.y
-                                }
-                        )
-                        if (isBuffering) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
-                        }
-                    }
-                    errorMsg != null -> {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(20.dp)
-                        ) {
-                            Text(
-                                text = errorMsg.orEmpty(),
-                                color = Color.White,
-                                style = MaterialTheme.typography.bodySmall,
-                                textAlign = TextAlign.Center
-                            )
-                            Button(
-                                onClick = {
-                                    errorMsg = null
-                                    fallbackToCache = !fallbackToCache
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Text("Кайра аракет")
+            when {
+                playbackUri != null -> {
+                    AndroidView(
+                        factory = { ctx ->
+                            (LayoutInflater.from(ctx).inflate(R.layout.view_player_texture, null) as PlayerView).apply {
+                                player = exoPlayer
+                                useController = true
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                keepScreenOn = true
+                                setShowRewindButton(true)
+                                setShowFastForwardButton(true)
+                                layoutParams = FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
                             }
+                        },
+                        update = { view ->
+                            if (view.player !== exoPlayer) view.player = exoPlayer
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (!firstFrameRendered && video.coverThumbBase64.isNotBlank()) {
+                        val previewBmp = remember(video.id, video.coverThumbBase64) {
+                            decodeVideoThumbSafe(video.coverThumbBase64)
+                        }
+                        if (previewBmp != null && !previewBmp.isRecycled) {
+                            Image(
+                                bitmap = previewBmp.asImageBitmap(),
+                                contentDescription = video.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
                     }
-                    else -> {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(horizontal = 36.dp)
+                    if (isBuffering || !firstFrameRendered) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+                    }
+                }
+                errorMsg != null -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(20.dp)
+                    ) {
+                        Text(
+                            text = errorMsg.orEmpty(),
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center
+                        )
+                        Button(
+                            onClick = {
+                                errorMsg = null
+                                fallbackToCache = !fallbackToCache
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(48.dp)
                         ) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
-                            LinearProgressIndicator(
-                                progress = { progress.coerceIn(0f, 1f) },
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = Color.White.copy(alpha = 0.25f),
-                                strokeCap = StrokeCap.Round,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Text(
-                                text = "${(progress * 100).toInt()}%",
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelMedium
-                            )
+                            Text("Кайра аракет")
                         }
+                    }
+                }
+                else -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 36.dp)
+                    ) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+                        LinearProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.White.copy(alpha = 0.25f),
+                            strokeCap = StrokeCap.Round,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "${(progress * 100).toInt()}%",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
             }
 
-            Column(
+            // Sleek Gear (settings/speed) + Fullscreen square buttons overlaid cleanly at top-right corner
+            Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Playback speed & Zoom controls bar
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.55f)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    IconButton(
+                        onClick = { showSpeedDialog = true },
+                        modifier = Modifier.testTag("video_settings_gear_btn")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                        ) {
-                            Icon(
-                                Icons.Outlined.Speed,
-                                contentDescription = "Ылдамдык",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            val speeds = listOf(0.5f to "0.5×", 0.75f to "0.75×", 1f to "1×", 1.25f to "1.25×", 1.5f to "1.5×", 2f to "2×")
-                            speeds.forEach { (value, label) ->
-                                val selected = kotlin.math.abs(playbackSpeed - value) < 0.01f
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { playbackSpeed = value },
-                                    label = {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("video_speed_$label")
-                                )
-                            }
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                        ) {
-                            Icon(
-                                Icons.Outlined.ZoomIn,
-                                contentDescription = "Чоңойтуу",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            val zooms = listOf(1f to "1×", 1.5f to "1.5×", 2f to "2×", 2.5f to "2.5×")
-                            zooms.forEach { (value, label) ->
-                                val selected = kotlin.math.abs(zoomScale - value) < 0.1f
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        zoomScale = value
-                                        if (value <= 1.02f) panOffset = Offset.Zero
-                                    },
-                                    label = {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                    ),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("video_zoom_$label")
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Ылдамдык жөндөө",
+                            tint = Color.White
+                        )
                     }
                 }
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.55f)
+                ) {
+                    IconButton(
+                        onClick = { isFullscreen = !isFullscreen },
+                        modifier = Modifier.testTag("video_fullscreen_toggle_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                            contentDescription = if (isFullscreen) "Кичирейтүү" else "Толук экран",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (isFullscreen) {
+        playerContent(Modifier.fillMaxSize())
+    } else {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = video.title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("long_video_back")) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.back)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+                )
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(innerPadding)
+            ) {
+                playerContent(
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+
 
                 Text(
                     text = video.title,
@@ -1362,9 +1341,62 @@ private fun LongVideoPlayerScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    }
                 }
             }
         }
+    }
+
+    if (showSpeedDialog) {
+        val speeds = listOf(0.5f to "0.5×", 0.75f to "0.75×", 1f to "1× (Кадимки)", 1.25f to "1.25×", 1.5f to "1.5×", 2f to "2×")
+        AlertDialog(
+            onDismissRequest = { showSpeedDialog = false },
+            icon = { Icon(Icons.Outlined.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = { Text("Ылдамдык") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    speeds.forEach { (value, label) ->
+                        val selected = kotlin.math.abs(playbackSpeed - value) < 0.01f
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    playbackSpeed = value
+                                    showSpeedDialog = false
+                                }
+                                .testTag("video_speed_option_$value")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                if (selected) {
+                                    PillBadge(
+                                        text = "✓",
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSpeedDialog = false }) { Text(s.cancel) }
+            }
+        )
     }
 
     if (showComments) {
@@ -1377,4 +1409,13 @@ private fun LongVideoPlayerScreen(
             onDismiss = { showComments = false }
         )
     }
+}
+
+private fun decodeVideoThumbSafe(base64Raw: String): Bitmap? {
+    if (base64Raw.isBlank()) return null
+    return runCatching {
+        val clean = base64Raw.substringAfter("base64,", base64Raw)
+        val bytes = Base64.decode(clean, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }.getOrNull()
 }

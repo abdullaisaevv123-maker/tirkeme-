@@ -289,14 +289,25 @@ fun SupportTopUpFlowBubbles(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = v4.chatFlowTransferAndSendReceipt,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(10.dp)
-                    )
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = v4.chatFlowTransferAndSendReceipt,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Бул бирдиктүү QR код Кыргызстандын бардык банктарына жарайт • Чекти «Chempion Men» тиркемесине бөлүшүңүз",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
 
                 FilledTonalButton(
@@ -305,7 +316,8 @@ fun SupportTopUpFlowBubbles(
                             context = context,
                             bank = selectedBank,
                             qrBitmap = decodedQr,
-                            v4 = v4
+                            v4 = v4,
+                            amountKgs = flowState.amountKgs
                         )
                     },
                     shape = RoundedCornerShape(14.dp),

@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "mashyguu_prefs")
@@ -36,6 +37,7 @@ class PreferencesRepository(private val context: Context) {
         val REGION = stringPreferencesKey("profile_region")
         val CITY = stringPreferencesKey("profile_city")
         val ADDRESS = stringPreferencesKey("profile_address")
+        val SAVED_ACCOUNTS_JSON = stringPreferencesKey("saved_accounts_json")
     }
 
     val prefsFlow: Flow<UserPrefs> = context.dataStore.data.map { p ->
@@ -128,5 +130,93 @@ class PreferencesRepository(private val context: Context) {
             it[Keys.ADDRESS] = address.trim().take(160)
             it[Keys.ONBOARDING_COMPLETED] = onboardingCompleted
         }
+    }
+
+    val savedAccountsFlow: Flow<List<SavedAccountEntry>> = context.dataStore.data.map { p ->
+        SavedAccountsCodec.decodeList(p[Keys.SAVED_ACCOUNTS_JSON])
+    }
+
+    suspend fun upsertSavedAccount(
+        uid: String,
+        email: String,
+        displayName: String,
+        birthDate: String? = null
+    ) {
+        val cleanEmail = email.trim().lowercase()
+        if (cleanEmail.isBlank()) return
+        context.dataStore.edit { p ->
+            val current = SavedAccountsCodec.decodeList(p[Keys.SAVED_ACCOUNTS_JSON]).toMutableList()
+            val idx = current.indexOfFirst { it.email.equals(cleanEmail, ignoreCase = true) }
+            val existing = if (idx >= 0) current[idx] else null
+            val updated = SavedAccountEntry(
+                uid = uid.ifBlank { existing?.uid.orEmpty() },
+                email = cleanEmail,
+                displayName = displayName.trim().take(80).ifBlank { existing?.displayName.orEmpty() },
+                lastUsedAt = System.currentTimeMillis(),
+                passwordSaltB64 = existing?.passwordSaltB64.orEmpty(),
+                passwordHashB64 = existing?.passwordHashB64.orEmpty(),
+                birthDate = birthDate?.trim()?.take(20)?.ifBlank { existing?.birthDate.orEmpty() }
+                    ?: existing?.birthDate.orEmpty()
+            )
+            if (idx >= 0) current[idx] = updated else current.add(0, updated)
+            p[Keys.SAVED_ACCOUNTS_JSON] = SavedAccountsCodec.encodeList(current)
+        }
+    }
+
+    suspend fun removeSavedAccount(email: String) {
+        val cleanEmail = email.trim().lowercase()
+        context.dataStore.edit { p ->
+            val current = SavedAccountsCodec.decodeList(p[Keys.SAVED_ACCOUNTS_JSON])
+                .filterNot { it.email.equals(cleanEmail, ignoreCase = true) }
+            p[Keys.SAVED_ACCOUNTS_JSON] = SavedAccountsCodec.encodeList(current)
+        }
+    }
+
+    suspend fun setAppPasswordForEmail(email: String, plainPassword: String) {
+        val cleanEmail = email.trim().lowercase()
+        if (cleanEmail.isBlank() || plainPassword.length < 4) return
+        val (saltB64, hashB64) = SavedAccountsCodec.hashPassword(plainPassword)
+        context.dataStore.edit { p ->
+            val current = SavedAccountsCodec.decodeList(p[Keys.SAVED_ACCOUNTS_JSON]).toMutableList()
+            val idx = current.indexOfFirst { it.email.equals(cleanEmail, ignoreCase = true) }
+            if (idx >= 0) {
+                current[idx] = current[idx].copy(
+                    passwordSaltB64 = saltB64,
+                    passwordHashB64 = hashB64,
+                    lastUsedAt = System.currentTimeMillis()
+                )
+            } else {
+                current.add(
+                    0,
+                    SavedAccountEntry(
+                        email = cleanEmail,
+                        lastUsedAt = System.currentTimeMillis(),
+                        passwordSaltB64 = saltB64,
+                        passwordHashB64 = hashB64
+                    )
+                )
+            }
+            p[Keys.SAVED_ACCOUNTS_JSON] = SavedAccountsCodec.encodeList(current)
+        }
+    }
+
+    suspend fun clearAppPasswordForEmail(email: String) {
+        val cleanEmail = email.trim().lowercase()
+        context.dataStore.edit { p ->
+            val current = SavedAccountsCodec.decodeList(p[Keys.SAVED_ACCOUNTS_JSON]).toMutableList()
+            val idx = current.indexOfFirst { it.email.equals(cleanEmail, ignoreCase = true) }
+            if (idx >= 0) {
+                current[idx] = current[idx].copy(
+                    passwordSaltB64 = "",
+                    passwordHashB64 = ""
+                )
+                p[Keys.SAVED_ACCOUNTS_JSON] = SavedAccountsCodec.encodeList(current)
+            }
+        }
+    }
+
+    suspend fun getSavedAccountByEmail(email: String): SavedAccountEntry? {
+        val cleanEmail = email.trim().lowercase()
+        return savedAccountsFlow.first().firstOrNull { it.email.equals(cleanEmail, ignoreCase = true) }
     }
 }
