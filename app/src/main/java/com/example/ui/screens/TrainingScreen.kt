@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -112,7 +114,8 @@ fun TrainingScreen(
     onReorderCourseModules: (String, List<CourseModuleItem>) -> Unit = { _, _ -> },
     onDeleteCourseModule: (String, String) -> Unit = { _, _ -> },
     contentPadding: PaddingValues,
-    showHeader: Boolean = true
+    showHeader: Boolean = true,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val s = LocalAppStrings.current
     val ex = LocalExtendedStrings.current
@@ -151,6 +154,7 @@ fun TrainingScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),

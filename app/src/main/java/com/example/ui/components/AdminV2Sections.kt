@@ -412,6 +412,22 @@ fun AdminBanksManagerCard(
                 Icon(Icons.Outlined.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text(v2.walletAdminAddBankTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
+            Text("Тез тандоо (логотип автоматтык түрдө коюлат):", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val presets = listOf(
+                    "MBANK", "BAKAI", "O!Банк", "MegaPay", "DemirBank",
+                    "Optima24", "Элдик Банк", "Баланс", "Pay24", "ABank",
+                    "Элкарт", "Компаньон", "ККВ Банк", "Мой дом", "KICB"
+                )
+                items(presets) { preset ->
+                    FilterChip(
+                        selected = name.equals(preset, ignoreCase = true),
+                        onClick = { name = preset },
+                        leadingIcon = { BankLogoBadge(bankName = preset, size = 24.dp) },
+                        label = { Text(preset, maxLines = 1) }
+                    )
+                }
+            }
             OutlinedTextField(value = name, onValueChange = { name = it.take(80) }, label = { Text(v2.walletAdminBankNameLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = account, onValueChange = { account = it.take(60) }, label = { Text(v2.walletAdminBankAccountLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = recipient, onValueChange = { recipient = it.take(80) }, label = { Text(v2.walletAdminBankRecipientLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -445,11 +461,12 @@ fun AdminBanksManagerCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        BankLogoBadge(bankName = bank.name, size = 44.dp)
                         val decoded = qrBmp
                         if (decoded != null && !decoded.isRecycled) {
                             Image(
                                 bitmap = decoded.asImageBitmap(),
-                                contentDescription = bank.name,
+                                contentDescription = "${bank.name} QR",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
                             )

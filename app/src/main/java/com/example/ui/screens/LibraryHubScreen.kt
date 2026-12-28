@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
@@ -9,6 +10,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +29,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,14 +50,18 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.RestaurantMenu
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,6 +73,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,13 +84,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,6 +105,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import coil.compose.AsyncImage
+import com.example.R
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -132,6 +154,13 @@ import java.io.File
 fun LibraryHubScreen(
     selectedSubTab: LibrarySubTab,
     onSelectSubTab: (LibrarySubTab) -> Unit,
+    isSectionOpen: Boolean = false,
+    onSectionOpenChanged: (Boolean) -> Unit = {},
+    booksListState: LazyListState = rememberLazyListState(),
+    videosListState: LazyListState = rememberLazyListState(),
+    coursesListState: LazyListState = rememberLazyListState(),
+    recipesListState: LazyListState = rememberLazyListState(),
+    audiosListState: LazyListState = rememberLazyListState(),
     uiState: MainUiState,
     currentUserId: String,
     isAdmin: Boolean,
@@ -199,15 +228,6 @@ fun LibraryHubScreen(
     var showExerciseEditor by remember { mutableStateOf(false) }
     var editingExercise by remember { mutableStateOf<ExerciseTimerItem?>(null) }
 
-    var isSectionOpen by remember {
-        mutableStateOf(
-            initialSelectedCourse != null ||
-                initialSelectedRecipe != null ||
-                initialSelectedLongVideo != null ||
-                initialSelectedExercise != null
-        )
-    }
-
     LaunchedEffect(
         initialSelectedCourse?.id,
         initialSelectedRecipe?.id,
@@ -219,7 +239,7 @@ fun LibraryHubScreen(
             initialSelectedLongVideo != null ||
             initialSelectedExercise != null
         ) {
-            isSectionOpen = true
+            onSectionOpenChanged(true)
         }
     }
 
@@ -298,7 +318,7 @@ fun LibraryHubScreen(
 
             val openTile: (LibrarySubTab) -> Unit = { tab ->
                 onSelectSubTab(tab)
-                isSectionOpen = true
+                onSectionOpenChanged(true)
             }
 
             Column(
@@ -311,6 +331,7 @@ fun LibraryHubScreen(
                         count = visibleSharedPdfs.size,
                         icon = Icons.Outlined.MenuBook,
                         accentColor = Color(0xFF0F766E),
+                        imageRes = R.drawable.img_lib_books,
                         onClick = { openTile(LibrarySubTab.BOOKS) },
                         testTag = "lib_subtab_books",
                         modifier = Modifier.weight(1f)
@@ -320,6 +341,7 @@ fun LibraryHubScreen(
                         count = visibleCourses.size,
                         icon = Icons.Outlined.FitnessCenter,
                         accentColor = Color(0xFF2563EB),
+                        imageRes = R.drawable.img_lib_courses,
                         onClick = { openTile(LibrarySubTab.TRAINING) },
                         testTag = "lib_subtab_training",
                         modifier = Modifier.weight(1f)
@@ -340,6 +362,7 @@ fun LibraryHubScreen(
                         count = longVideos.size,
                         icon = Icons.Outlined.VideoLibrary,
                         accentColor = Color(0xFF7C3AED),
+                        imageRes = R.drawable.img_lib_videos,
                         onClick = { openTile(LibrarySubTab.VIDEOS) },
                         testTag = "lib_subtab_videos",
                         modifier = Modifier.weight(1f)
@@ -351,6 +374,7 @@ fun LibraryHubScreen(
                         count = audios.size,
                         icon = Icons.Outlined.Headphones,
                         accentColor = Color(0xFF0284C7),
+                        imageRes = R.drawable.img_lib_audio,
                         onClick = { openTile(LibrarySubTab.AUDIO) },
                         testTag = "lib_subtab_audio",
                         modifier = Modifier.weight(1f)
@@ -371,7 +395,7 @@ fun LibraryHubScreen(
     }
 
     // Full-screen section view with clean back arrow
-    BackHandler { isSectionOpen = false }
+    BackHandler { onSectionOpenChanged(false) }
 
     val hasNestedDetail = (selectedSubTab == LibrarySubTab.TRAINING && initialSelectedCourse != null) ||
         (selectedSubTab == LibrarySubTab.RECIPES && initialSelectedRecipe != null) ||
@@ -394,7 +418,7 @@ fun LibraryHubScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = { isSectionOpen = false },
+                        onClick = { onSectionOpenChanged(false) },
                         modifier = Modifier.testTag("library_section_back_btn")
                     ) {
                         Icon(
@@ -454,7 +478,8 @@ fun LibraryHubScreen(
                     onOpenSharedPdf = onOpenSharedPdf,
                     onDeleteSharedPdf = onDeleteSharedPdf,
                     contentPadding = childPadding,
-                    showHeader = false
+                    showHeader = false,
+                    listState = booksListState
                 )
                 LibrarySubTab.TRAINING -> TrainingScreen(
                     uiState = uiState,
@@ -483,7 +508,8 @@ fun LibraryHubScreen(
                     onReorderCourseModules = onReorderCourseModules,
                     onDeleteCourseModule = onDeleteCourseModule,
                     contentPadding = childPadding,
-                    showHeader = false
+                    showHeader = false,
+                    listState = coursesListState
                 )
                 LibrarySubTab.RECIPES -> RecipesScreen(
                     recipes = recipes,
@@ -494,7 +520,8 @@ fun LibraryHubScreen(
                     onLockedRecipeClick = onLockedRecipeClick,
                     onDeleteRecipe = onDeleteRecipe,
                     contentPadding = childPadding,
-                    showHeader = false
+                    showHeader = false,
+                    listState = recipesListState
                 )
                 LibrarySubTab.VIDEOS -> LongVideosListContent(
                     videos = longVideos,
@@ -507,7 +534,8 @@ fun LibraryHubScreen(
                         if (unlocked) playingVideo = video else onLockedVideoClick(video)
                     },
                     onDeleteVideo = onDeleteVideo,
-                    contentPadding = childPadding
+                    contentPadding = childPadding,
+                    listState = videosListState
                 )
                 LibrarySubTab.AUDIO -> AudioLibraryContent(
                     audios = audios,
@@ -516,7 +544,8 @@ fun LibraryHubScreen(
                     ensureAudioCached = ensureAudioCached,
                     onLockedAudioClick = onLockedAudioClick,
                     onDeleteAudio = onDeleteAudio,
-                    contentPadding = childPadding
+                    contentPadding = childPadding,
+                    listState = audiosListState
                 )
                 LibrarySubTab.EXERCISES -> ExerciseTimerHubContent(
                     language = uiState.prefs.language,
@@ -574,66 +603,134 @@ private fun LibraryHubCenterCard(
     accentColor: Color,
     onClick: () -> Unit,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    imageRes: Int? = null
 ) {
     Surface(
         shape = RoundedCornerShape(26.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.22f)),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.28f)),
         tonalElevation = 2.dp,
-        shadowElevation = 2.dp,
+        shadowElevation = 3.dp,
         modifier = modifier
             .aspectRatio(1.05f)
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            accentColor.copy(alpha = 0.08f),
-                            Color.Transparent
+        if (imageRes != null) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (LocalInspectionMode.current) {
+                    Image(
+                        painter = painterResource(id = imageRes),
+                        contentDescription = label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    AsyncImage(
+                        model = imageRes,
+                        contentDescription = label,
+                        contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.High,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // Soft bottom scrim only so artwork stays bright & vivid
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(68.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                            )
+                        )
+                )
+
+                PillBadge(
+                    text = "$count",
+                    containerColor = Color.White.copy(alpha = 0.92f),
+                    contentColor = accentColor,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                )
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                accentColor.copy(alpha = 0.08f),
+                                Color.Transparent
+                            )
                         )
                     )
-                )
-                .padding(16.dp)
-        ) {
-            PillBadge(
-                text = "$count",
-                containerColor = accentColor.copy(alpha = 0.14f),
-                contentColor = accentColor,
-                modifier = Modifier.align(Alignment.TopEnd)
-            )
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(16.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = accentColor.copy(alpha = 0.16f),
-                    modifier = Modifier.size(62.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = label,
-                            tint = accentColor,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                PillBadge(
+                    text = "$count",
+                    containerColor = accentColor.copy(alpha = 0.14f),
+                    contentColor = accentColor,
+                    modifier = Modifier.align(Alignment.TopEnd)
                 )
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = accentColor.copy(alpha = 0.16f),
+                        modifier = Modifier.size(62.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = accentColor,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -647,7 +744,8 @@ private fun LongVideosListContent(
     isVideoCached: (String) -> Boolean,
     onOpenVideo: (SharedVideoItem) -> Unit,
     onDeleteVideo: (SharedVideoItem) -> Unit,
-    contentPadding: PaddingValues
+    contentPadding: PaddingValues,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val s = LocalAppStrings.current
     val v3 = LocalV3Strings.current
@@ -695,6 +793,7 @@ private fun LongVideosListContent(
         }
     } else {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,
@@ -702,16 +801,17 @@ private fun LongVideosListContent(
                 top = 8.dp,
                 bottom = contentPadding.calculateBottomPadding() + 104.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(videos, key = { it.id }) { video ->
                 val unlocked = isAdmin || video.priceKgs == 0 ||
                     purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.VIDEO, video.id))
                 val thumb by rememberBase64Bitmap(video.coverThumbBase64)
                 val cached = remember(video.id) { isVideoCached(video.id) }
+                val hasCoverUrl = video.coverImageUrl.isNotBlank()
 
                 Card(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -720,61 +820,98 @@ private fun LongVideosListContent(
                         .clickable { onOpenVideo(video) }
                         .testTag("long_video_card_${video.id}")
                 ) {
-                    Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Sharp, clear thumbnail with NO dark veil — small sleek play badge in corner
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
-                                .background(Color.Black)
+                                .width(132.dp)
+                                .height(84.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0F172A))
                         ) {
                             val bmp = thumb
-                            if (bmp != null && !bmp.isRecycled) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = video.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(Color(0xFF1F2937), Color(0xFF0F172A))
+                            when {
+                                hasCoverUrl -> {
+                                    AsyncImage(
+                                        model = video.coverImageUrl,
+                                        contentDescription = video.title,
+                                        contentScale = ContentScale.Crop,
+                                        filterQuality = FilterQuality.High,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                bmp != null && !bmp.isRecycled -> {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = video.title,
+                                        contentScale = ContentScale.Crop,
+                                        filterQuality = FilterQuality.High,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                else -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(Color(0xFF1E293B), Color(0xFF334155))
+                                                )
                                             )
-                                        )
-                                )
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.25f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (unlocked) Color.White.copy(alpha = 0.92f) else Color(0xFFD4AF37),
-                                    modifier = Modifier.size(56.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = if (unlocked) Icons.Filled.PlayArrow else Icons.Outlined.Lock,
-                                            contentDescription = v3.longVideoWatchBtn,
-                                            tint = Color(0xFF111827),
-                                            modifier = Modifier.size(30.dp)
-                                        )
-                                    }
+                                    )
                                 }
                             }
 
-                            Row(
+                            Surface(
+                                shape = CircleShape,
+                                color = if (unlocked) Color.White.copy(alpha = 0.94f) else Color(0xFFD4AF37),
+                                shadowElevation = 2.dp,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .align(Alignment.TopStart)
-                                    .padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                    .align(Alignment.BottomEnd)
+                                    .padding(6.dp)
+                                    .size(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (unlocked) Icons.Filled.PlayArrow else Icons.Outlined.Lock,
+                                        contentDescription = v3.longVideoWatchBtn,
+                                        tint = Color(0xFF111827),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Metadata & badges
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = video.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (video.description.isNotBlank()) {
+                                Text(
+                                    text = video.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 if (!unlocked && video.priceKgs > 0) {
@@ -786,49 +923,23 @@ private fun LongVideosListContent(
                                 } else if (cached) {
                                     PillBadge(
                                         text = "OK",
-                                        containerColor = Color(0xFF16A34A).copy(alpha = 0.85f),
-                                        contentColor = Color.White
+                                        containerColor = Color(0xFF16A34A).copy(alpha = 0.16f),
+                                        contentColor = Color(0xFF15803D)
                                     )
-                                } else {
-                                    Spacer(Modifier.size(1.dp))
-                                }
-
-                                if (isAdmin) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.55f)
-                                    ) {
-                                        IconButton(onClick = { pendingDelete = video }) {
-                                            Icon(
-                                                Icons.Outlined.DeleteOutline,
-                                                contentDescription = s.delete,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
                                 }
                             }
                         }
 
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = video.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (video.description.isNotBlank()) {
-                                Text(
-                                    text = video.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                        if (isAdmin) {
+                            IconButton(
+                                onClick = { pendingDelete = video },
+                                modifier = Modifier.testTag("long_video_delete_${video.id}")
+                            ) {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = s.delete,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -885,6 +996,9 @@ private fun LongVideoPlayerScreen(
     var progress by remember(video.id) { mutableFloatStateOf(0f) }
     var errorMsg by remember(video.id) { mutableStateOf<String?>(null) }
     var showComments by remember { mutableStateOf(false) }
+    var zoomScale by remember(video.id) { mutableFloatStateOf(1f) }
+    var panOffset by remember(video.id) { mutableStateOf(Offset.Zero) }
+    var playbackSpeed by remember(video.id) { mutableFloatStateOf(1f) }
 
     val playbackUri: Uri? = remember(cachedFile, directStreamUrl) {
         cachedFile?.takeIf { it.exists() }?.let { Uri.fromFile(it) }
@@ -927,6 +1041,10 @@ private fun LongVideoPlayerScreen(
         exoPlayer.setMediaItem(MediaItem.fromUri(playbackUri))
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
+    }
+
+    LaunchedEffect(exoPlayer, playbackSpeed) {
+        exoPlayer.setPlaybackSpeed(playbackSpeed)
     }
 
     DisposableEffect(exoPlayer, video.id) {
@@ -989,14 +1107,41 @@ private fun LongVideoPlayerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .background(Color.Black),
+                    .background(Color.Black)
+                    .clipToBounds()
+                    .pointerInput(video.id) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val activePointers = event.changes.count { it.pressed }
+                                if (activePointers >= 2 || (zoomScale > 1.02f && panChange != Offset.Zero)) {
+                                    val newScale = (zoomScale * zoomChange).coerceIn(1f, 3f)
+                                    zoomScale = newScale
+                                    panOffset = if (newScale > 1.02f) {
+                                        val maxX = size.width * (newScale - 1f) / 2f
+                                        val maxY = size.height * (newScale - 1f) / 2f
+                                        Offset(
+                                            x = (panOffset.x + panChange.x).coerceIn(-maxX, maxX),
+                                            y = (panOffset.y + panChange.y).coerceIn(-maxY, maxY)
+                                        )
+                                    } else {
+                                        Offset.Zero
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 when {
                     playbackUri != null -> {
                         AndroidView(
                             factory = { ctx ->
-                                PlayerView(ctx).apply {
+                                (LayoutInflater.from(ctx).inflate(R.layout.view_player_texture, null) as PlayerView).apply {
                                     player = exoPlayer
                                     useController = true
                                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -1012,7 +1157,14 @@ private fun LongVideoPlayerScreen(
                             update = { view ->
                                 if (view.player !== exoPlayer) view.player = exoPlayer
                             },
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = zoomScale
+                                    scaleY = zoomScale
+                                    translationX = panOffset.x
+                                    translationY = panOffset.y
+                                }
                         )
                         if (isBuffering) {
                             CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
@@ -1069,9 +1221,101 @@ private fun LongVideoPlayerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Playback speed & Zoom controls bar
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            Icon(
+                                Icons.Outlined.Speed,
+                                contentDescription = "Ылдамдык",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            val speeds = listOf(0.5f to "0.5×", 0.75f to "0.75×", 1f to "1×", 1.25f to "1.25×", 1.5f to "1.5×", 2f to "2×")
+                            speeds.forEach { (value, label) ->
+                                val selected = kotlin.math.abs(playbackSpeed - value) < 0.01f
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { playbackSpeed = value },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("video_speed_$label")
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            Icon(
+                                Icons.Outlined.ZoomIn,
+                                contentDescription = "Чоңойтуу",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            val zooms = listOf(1f to "1×", 1.5f to "1.5×", 2f to "2×", 2.5f to "2.5×")
+                            zooms.forEach { (value, label) ->
+                                val selected = kotlin.math.abs(zoomScale - value) < 0.1f
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        zoomScale = value
+                                        if (value <= 1.02f) panOffset = Offset.Zero
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("video_zoom_$label")
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Text(
                     text = video.title,
                     style = MaterialTheme.typography.titleLarge,

@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,7 +80,8 @@ fun RecipesScreen(
     onLockedRecipeClick: (RecipeItem) -> Unit,
     onDeleteRecipe: (RecipeItem) -> Unit,
     contentPadding: PaddingValues,
-    showHeader: Boolean = true
+    showHeader: Boolean = true,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val s = LocalAppStrings.current
     val v2 = LocalV2Strings.current
@@ -204,6 +207,7 @@ fun RecipesScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 16.dp,

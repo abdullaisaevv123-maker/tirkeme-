@@ -2104,19 +2104,25 @@ class AppViewModel(
             )
             if (res.isSuccess) {
                 val sp = currentSupport()
+                val v4 = v4StringsFor(uiState.value.prefs.language)
                 val bankLabel = bankItem?.name ?: "QR"
+                val bankEnum = if (bankLabel.contains("o!", ignoreCase = true) || bankLabel.contains("о!", ignoreCase = true) || bankLabel.contains("obank", ignoreCase = true)) {
+                    TopUpBank.OBANK
+                } else {
+                    TopUpBank.MBANK
+                }
                 val amtStr = if (amountKgs > 0) "$amountKgs сом" else "чек боюнча"
                 val noteSuffix = if (note.isNotBlank()) "\n$note" else ""
                 cloudRepo.recordReceiptSupportMessage(
                     userName = displayName,
                     userEmail = userEmail,
-                    bank = TopUpBank.MBANK,
+                    bank = bankEnum,
                     amountKgs = amountKgs.coerceAtLeast(1),
                     receiptThumbBase64 = receiptThumb,
-                    summaryText = "$bankLabel: $amtStr$noteSuffix\n${sp.receiptSentBannerTitle} ${sp.receiptSentBannerBody}"
+                    summaryText = "$bankLabel: $amtStr$noteSuffix\n${v4.walletTopUpFlowChecking} — ${sp.receiptSentBannerBody}"
                 )
                 _isSubmittingTopUp.value = false
-                _toastMessage.value = "${sp.receiptSentBannerTitle} ${sp.receiptSentBannerBody}"
+                _toastMessage.value = "${v4.walletTopUpFlowChecking} — ${sp.receiptSentBannerBody}"
             } else {
                 _isSubmittingTopUp.value = false
                 _toastMessage.value = currentExtended().studioUploadFailed

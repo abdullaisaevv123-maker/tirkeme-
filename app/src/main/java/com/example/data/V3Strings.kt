@@ -114,7 +114,7 @@ val KyV3Strings = V3Strings(
     tabChat = "Чат",
 
     libSubBooks = "Китеп",
-    libSubTraining = "Тренинг",
+    libSubTraining = "Курстар",
     libSubRecipes = "Рецепт",
     libSubVideos = "Видео",
     longVideosEmptyTitle = "Азырынча узун видео жок",
@@ -185,7 +185,7 @@ val RuV3Strings = V3Strings(
     tabChat = "Чат",
 
     libSubBooks = "Книги",
-    libSubTraining = "Тренинг",
+    libSubTraining = "Курсы",
     libSubRecipes = "Рецепты",
     libSubVideos = "Видео",
     longVideosEmptyTitle = "Длинных видео пока нет",
@@ -256,7 +256,7 @@ val UzV3Strings = V3Strings(
     tabChat = "Chat",
 
     libSubBooks = "Kitob",
-    libSubTraining = "Trening",
+    libSubTraining = "Kurslar",
     libSubRecipes = "Retsept",
     libSubVideos = "Video",
     longVideosEmptyTitle = "Hozircha uzun video yo‘q",

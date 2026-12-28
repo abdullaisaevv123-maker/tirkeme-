@@ -26,15 +26,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.HourglassTop
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,12 +60,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
 import com.example.data.LocalAppStrings
 import com.example.data.LocalSupportStrings
+import com.example.data.LocalV4Strings
+import com.example.data.PaymentBankItem
 import com.example.data.SupportMessageItem
 import com.example.data.SupportMessageRole
 import com.example.data.SupportThreadItem
@@ -70,7 +79,10 @@ import androidx.compose.foundation.clickable
 import com.example.ui.components.ChatImagePreviewDialog
 import com.example.ui.components.ChatMediaInputButtons
 import com.example.ui.components.ChatPendingPhotoBar
+import com.example.ui.components.ChatTopUpFlowState
+import com.example.ui.components.ChatTopUpStep
 import com.example.ui.components.PillBadge
+import com.example.ui.components.SupportTopUpFlowBubbles
 import com.example.ui.components.VoiceMessageBubblePlayer
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -81,25 +93,49 @@ import java.util.Locale
 fun SupportChatScreen(
     thread: SupportThreadItem?,
     messages: List<SupportMessageItem>,
+    paymentBanks: List<PaymentBankItem> = emptyList(),
+    hasPendingTopUp: Boolean = false,
+    isSubmittingTopUp: Boolean = false,
     onSendMessage: (String) -> Unit,
     onSendPhoto: (Uri) -> Unit = {},
     onSendVoice: (audioBase64: String, durationSec: Int) -> Unit = { _, _ -> },
+    onSubmitTopUpReceipt: (bank: PaymentBankItem?, amountKgs: Int, receiptUri: Uri) -> Unit = { _, _, _ -> },
     onBack: () -> Unit
 ) {
-    BackHandler(onBack = onBack)
     val s = LocalAppStrings.current
     val sp = LocalSupportStrings.current
+    val v4 = LocalV4Strings.current
+    val context = LocalContext.current
     val isWaitingForAdmin = thread?.awaitingAdminReply == true
 
     var draft by remember { mutableStateOf("") }
     var isVoiceRecording by remember { mutableStateOf(false) }
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var previewImageB64 by remember { mutableStateOf<String?>(null) }
+    var flowState by remember { mutableStateOf(ChatTopUpFlowState()) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            runCatching { listState.animateScrollToItem(messages.size - 1) }
+    BackHandler {
+        if (flowState.step != ChatTopUpStep.IDLE && !isSubmittingTopUp) {
+            flowState = ChatTopUpFlowState()
+            draft = ""
+        } else {
+            onBack()
+        }
+    }
+
+    LaunchedEffect(isWaitingForAdmin) {
+        if (isWaitingForAdmin) {
+            flowState = ChatTopUpFlowState()
+            pendingPhotoUri = null
+            draft = ""
+        }
+    }
+
+    val totalScrollItems = messages.size + if (flowState.step != ChatTopUpStep.IDLE) 1 else 0
+    LaunchedEffect(totalScrollItems, flowState.step) {
+        if (totalScrollItems > 0) {
+            runCatching { listState.animateScrollToItem(totalScrollItems - 1) }
         }
     }
 
@@ -166,13 +202,13 @@ fun SupportChatScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        sp.supportWaitingBannerTitle,
+                                        v4.walletTopUpFlowChecking,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                     Text(
-                                        sp.supportWaitingBannerBody,
+                                        v4.walletTopUpFlowCheckingBody,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
@@ -188,11 +224,15 @@ fun SupportChatScreen(
                         pendingPhotoUri?.let { uri ->
                             ChatPendingPhotoBar(
                                 photoUri = uri,
-                                sendLabel = sp.supportSendBtn,
+                                sendLabel = if (flowState.step == ChatTopUpStep.SHOW_QR) v4.chatFlowSendReceiptBtn else sp.supportSendBtn,
                                 cancelContentDescription = s.cancel,
                                 onConfirmSend = {
                                     pendingPhotoUri = null
-                                    onSendPhoto(uri)
+                                    if (flowState.step == ChatTopUpStep.SHOW_QR) {
+                                        onSubmitTopUpReceipt(flowState.selectedBank, flowState.amountKgs, uri)
+                                    } else {
+                                        onSendPhoto(uri)
+                                    }
                                 },
                                 onCancel = { pendingPhotoUri = null }
                             )
@@ -203,13 +243,34 @@ fun SupportChatScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             ChatMediaInputButtons(
-                                enabled = !isWaitingForAdmin,
+                                enabled = !isWaitingForAdmin && !isSubmittingTopUp,
                                 onPhotoSelected = { uri -> pendingPhotoUri = uri },
                                 onVoiceRecorded = onSendVoice,
                                 onRecordingStateChange = { rec, _, _, _ -> isVoiceRecording = rec }
                             )
+                            if (!isVoiceRecording && !isWaitingForAdmin && !hasPendingTopUp && flowState.step == ChatTopUpStep.IDLE) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        flowState = ChatTopUpFlowState(step = ChatTopUpStep.ASK_AMOUNT)
+                                        draft = ""
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("support_transfer_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.QrCodeScanner,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(v4.walletTopUpActionBtn, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                         if (!isVoiceRecording) {
+                            val isAskingAmount = flowState.step == ChatTopUpStep.ASK_AMOUNT && !isWaitingForAdmin
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -217,15 +278,25 @@ fun SupportChatScreen(
                             ) {
                                 OutlinedTextField(
                                     value = draft,
-                                    onValueChange = { if (!isWaitingForAdmin) draft = it.take(1000) },
-                                    enabled = !isWaitingForAdmin,
+                                    onValueChange = {
+                                        if (!isWaitingForAdmin) {
+                                            draft = if (isAskingAmount) it.filter(Char::isDigit).take(7) else it.take(1000)
+                                        }
+                                    },
+                                    enabled = !isWaitingForAdmin && !isSubmittingTopUp,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = if (isAskingAmount) KeyboardType.Number else KeyboardType.Text
+                                    ),
                                     placeholder = {
                                         Text(
-                                            if (isWaitingForAdmin) sp.supportInputLockedPlaceholder
-                                            else sp.supportInputPlaceholder
+                                            when {
+                                                isWaitingForAdmin -> v4.walletTopUpFlowChecking
+                                                isAskingAmount -> v4.chatFlowAmountPlaceholder
+                                                else -> sp.supportInputPlaceholder
+                                            }
                                         )
                                     },
-                                    maxLines = 3,
+                                    maxLines = if (isAskingAmount) 1 else 3,
                                     shape = RoundedCornerShape(18.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -234,12 +305,24 @@ fun SupportChatScreen(
                                 FilledIconButton(
                                     onClick = {
                                         val clean = draft.trim()
-                                        if (!isWaitingForAdmin && clean.isNotEmpty()) {
+                                        if (isWaitingForAdmin || clean.isEmpty()) return@FilledIconButton
+                                        if (isAskingAmount) {
+                                            val amt = clean.filter(Char::isDigit).toIntOrNull()
+                                            if (amt != null && amt in 1..1_000_000) {
+                                                flowState = flowState.copy(
+                                                    step = ChatTopUpStep.ASK_BANK,
+                                                    amountKgs = amt
+                                                )
+                                                draft = ""
+                                            } else {
+                                                Toast.makeText(context, v4.chatFlowAmountInvalid, Toast.LENGTH_SHORT).show()
+                                            }
+                                        } else {
                                             onSendMessage(clean)
                                             draft = ""
                                         }
                                     },
-                                    enabled = !isWaitingForAdmin && draft.trim().isNotEmpty(),
+                                    enabled = !isWaitingForAdmin && !isSubmittingTopUp && draft.trim().isNotEmpty(),
                                     modifier = Modifier
                                         .size(48.dp)
                                         .testTag("support_send_button")
@@ -262,7 +345,7 @@ fun SupportChatScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(innerPadding)
         ) {
-            if (messages.isEmpty()) {
+            if (messages.isEmpty() && flowState.step == ChatTopUpStep.IDLE) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -271,7 +354,7 @@ fun SupportChatScreen(
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(22.dp),
@@ -298,6 +381,22 @@ fun SupportChatScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
+                        if (!isWaitingForAdmin && !hasPendingTopUp) {
+                            Button(
+                                onClick = {
+                                    flowState = ChatTopUpFlowState(step = ChatTopUpStep.ASK_AMOUNT)
+                                    draft = ""
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .height(50.dp)
+                                    .testTag("support_empty_transfer_btn")
+                            ) {
+                                Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(v4.walletTopUpActionBtn, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             } else {
@@ -315,6 +414,29 @@ fun SupportChatScreen(
                             isPeerRead = if (isMine) msg.readByAdmin else msg.readByUser,
                             onImageClick = { b64 -> previewImageB64 = b64 }
                         )
+                    }
+                    if (flowState.step != ChatTopUpStep.IDLE) {
+                        item(key = "guided_topup_flow") {
+                            SupportTopUpFlowBubbles(
+                                flowState = flowState,
+                                paymentBanks = paymentBanks,
+                                isSubmittingTopUp = isSubmittingTopUp,
+                                onSelectAmount = { amt ->
+                                    flowState = flowState.copy(step = ChatTopUpStep.ASK_BANK, amountKgs = amt)
+                                    draft = ""
+                                },
+                                onSelectBank = { bank ->
+                                    flowState = flowState.copy(step = ChatTopUpStep.SHOW_QR, selectedBank = bank)
+                                },
+                                onSubmitReceiptUri = { uri ->
+                                    onSubmitTopUpReceipt(flowState.selectedBank, flowState.amountKgs, uri)
+                                },
+                                onCancelFlow = {
+                                    flowState = ChatTopUpFlowState()
+                                    draft = ""
+                                }
+                            )
+                        }
                     }
                 }
             }

@@ -286,9 +286,9 @@ class CloudinaryPdfRepository(
 
     suspend fun createTinyImageThumbBase64(
         uri: Uri,
-        maxWidthPx: Int = 240,
-        quality: Int = 55,
-        maxBase64Chars: Int = 50_000
+        maxWidthPx: Int = 520,
+        quality: Int = 84,
+        maxBase64Chars: Int = 58_000
     ): String =
         withContext(Dispatchers.IO) {
             val ctx = context ?: return@withContext ""
@@ -303,10 +303,10 @@ class CloudinaryPdfRepository(
                     BitmapFactory.decodeStream(it, null, opts)
                 } ?: return@runCatching ""
 
-                val widthSteps = listOf(maxWidthPx, 440, 340, 260, 200)
+                val widthSteps = listOf(maxWidthPx, 460, 400, 340, 280, 220)
                     .map { it.coerceAtMost(source.width).coerceAtLeast(1) }
                     .distinct()
-                val qualitySteps = listOf(quality, 55, 42, 32, 24)
+                val qualitySteps = listOf(quality, 78, 70, 62, 52, 42, 32)
                     .map { it.coerceIn(18, 92) }
                     .distinct()
 

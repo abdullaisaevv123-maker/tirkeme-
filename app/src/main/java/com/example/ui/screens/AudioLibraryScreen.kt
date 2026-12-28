@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -83,7 +85,8 @@ fun AudioLibraryContent(
     ensureAudioCached: suspend (SharedAudioItem, (Float) -> Unit) -> Result<File>,
     onLockedAudioClick: (SharedAudioItem) -> Unit,
     onDeleteAudio: (SharedAudioItem) -> Unit,
-    contentPadding: PaddingValues
+    contentPadding: PaddingValues,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val s = LocalAppStrings.current
     val v4 = LocalV4Strings.current
@@ -215,6 +218,7 @@ fun AudioLibraryContent(
         }
     } else {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = 16.dp,

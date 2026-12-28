@@ -426,8 +426,8 @@ fun AdminStudioScreen(
                         AdminLauncherCardData(SEC_COURSE, v2.adminCatExercise, Icons.Outlined.FitnessCenter, Color(0xFF2563EB)),
                         AdminLauncherCardData(SEC_ARTICLE, v2.adminCatArticle, Icons.AutoMirrored.Outlined.Article, Color(0xFF7C3AED)),
                         AdminLauncherCardData(SEC_NEWS, v2.adminCatNews, Icons.Outlined.Campaign, Color(0xFF0891B2)),
-                        AdminLauncherCardData(SEC_RECEIPTS_BANKS, v2.adminCatReceiptsBanks, Icons.Outlined.AccountBalance, Color(0xFF16A34A), pendingReceiptsCount),
-                        AdminLauncherCardData(SEC_SUPPORT, v2.adminCatSupport, Icons.Outlined.SupportAgent, Color(0xFFEA580C), pendingSupportCount),
+                        AdminLauncherCardData(SEC_RECEIPTS_BANKS, v2.adminCatReceiptsBanks, Icons.Outlined.AccountBalance, Color(0xFF16A34A)),
+                        AdminLauncherCardData(SEC_SUPPORT, v2.adminCatSupport, Icons.Outlined.SupportAgent, Color(0xFFEA580C), pendingSupportCount + pendingReceiptsCount),
                         AdminLauncherCardData(SEC_USERS, "${v3.adminCatUsers} (${userDirectory.size})", Icons.Outlined.People, Color(0xFF0284C7)),
                         AdminLauncherCardData(SEC_MANAGE, "${v2.adminCatManage} ($totalManagedCount)", Icons.Outlined.Inventory2, Color(0xFF475569)),
                         AdminLauncherCardData(SEC_DRIVE_SETTINGS, "Google Диск", Icons.Outlined.CloudDone, Color(0xFF0F766E))
@@ -664,38 +664,19 @@ fun AdminStudioScreen(
                             onDeleteBank = onDeleteBank
                         )
                     }
-                    item {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                        Text(
-                            "${w.studioPendingTopUpsTitle} (${topUpRequests.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    if (topUpRequests.isEmpty()) {
-                        item {
-                            Text(
-                                w.studioNoTopUps,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    } else {
-                        items(topUpRequests, key = { "adm_top_${it.id}" }) { req ->
-                            AdminReceiptCard(
-                                request = req,
-                                onPreviewReceipt = { previewReceiptBase64 = req.receiptThumbBase64 },
-                                onApprove = { exactAmt -> onApproveTopUp(req, exactAmt) },
-                                onReject = { onRejectTopUp(req) }
-                            )
-                        }
-                    }
                 }
 
                 SEC_SUPPORT -> if (activeSupportThread != null) {
+                    val userPendingRequests = remember(topUpRequests, activeSupportThread.userId) {
+                        topUpRequests.filter { it.userId == activeSupportThread.userId && it.status == TopUpStatus.PENDING }
+                    }
                     AdminSupportThreadChat(
                         thread = activeSupportThread,
                         messages = activeSupportMessages,
+                        pendingRequests = userPendingRequests,
+                        onPreviewReceipt = { b64 -> previewReceiptBase64 = b64 },
+                        onApproveTopUp = onApproveTopUp,
+                        onRejectTopUp = onRejectTopUp,
                         onSendReply = { onSendAdminReply(activeSupportThread, it) },
                         onSendPhoto = { uri -> onSendAdminPhoto(activeSupportThread, uri) },
                         onSendVoice = { b64, dur -> onSendAdminVoice(activeSupportThread, b64, dur) }
@@ -1311,6 +1292,10 @@ private fun AdminMediaUploadForm(
 private fun AdminSupportThreadChat(
     thread: SupportThreadItem,
     messages: List<SupportMessageItem>,
+    pendingRequests: List<TopUpRequestItem> = emptyList(),
+    onPreviewReceipt: (String) -> Unit = {},
+    onApproveTopUp: (TopUpRequestItem, Int) -> Unit = { _, _ -> },
+    onRejectTopUp: (TopUpRequestItem) -> Unit = {},
     onSendReply: (String) -> Unit,
     onSendPhoto: (Uri) -> Unit = {},
     onSendVoice: (String, Int) -> Unit = { _, _ -> }
@@ -1322,8 +1307,12 @@ private fun AdminSupportThreadChat(
     var pendingPhotoUri by remember(thread.userId) { mutableStateOf<Uri?>(null) }
     var previewImageB64 by remember { mutableStateOf<String?>(null) }
     val msgListState = rememberLazyListState()
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) runCatching { msgListState.animateScrollToItem(messages.size - 1) }
+    val lastReceiptMsgId = remember(messages) {
+        messages.lastOrNull { it.senderRole == SupportMessageRole.SYSTEM && it.receiptThumbBase64.isNotBlank() }?.id
+    }
+    LaunchedEffect(messages.size, pendingRequests.size) {
+        val total = messages.size + pendingRequests.size
+        if (total > 0) runCatching { msgListState.animateScrollToItem(total - 1) }
     }
     Column(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -1334,12 +1323,34 @@ private fun AdminSupportThreadChat(
         ) {
             items(messages, key = { it.id }) { msg ->
                 val isMine = msg.senderRole == SupportMessageRole.ADMIN
-                SupportMessageBubble(
-                    message = msg,
-                    isMine = isMine,
-                    isPeerRead = if (isMine) msg.readByUser else msg.readByAdmin,
-                    onImageClick = { b64 -> previewImageB64 = b64 }
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SupportMessageBubble(
+                        message = msg,
+                        isMine = isMine,
+                        isPeerRead = if (isMine) msg.readByUser else msg.readByAdmin,
+                        onImageClick = { b64 -> previewImageB64 = b64 }
+                    )
+                    if (msg.id == lastReceiptMsgId && pendingRequests.isNotEmpty()) {
+                        pendingRequests.forEach { req ->
+                            AdminReceiptCard(
+                                request = req,
+                                onPreviewReceipt = { onPreviewReceipt(req.receiptThumbBase64) },
+                                onApprove = { exactAmt -> onApproveTopUp(req, exactAmt) },
+                                onReject = { onRejectTopUp(req) }
+                            )
+                        }
+                    }
+                }
+            }
+            if (lastReceiptMsgId == null && pendingRequests.isNotEmpty()) {
+                items(pendingRequests, key = { "inline_req_${it.id}" }) { req ->
+                    AdminReceiptCard(
+                        request = req,
+                        onPreviewReceipt = { onPreviewReceipt(req.receiptThumbBase64) },
+                        onApprove = { exactAmt -> onApproveTopUp(req, exactAmt) },
+                        onReject = { onRejectTopUp(req) }
+                    )
+                }
             }
         }
         Surface(

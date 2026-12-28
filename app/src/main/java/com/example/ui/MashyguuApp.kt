@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -30,6 +31,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,13 +93,20 @@ fun MashyguuApp(
     val tabBackStack = remember { mutableStateListOf<AppTab>() }
     var lastBackPressMillis by remember { mutableLongStateOf(0L) }
     var isHomeArticleOpen by remember { mutableStateOf(false) }
-    var isLibrarySubViewOpen by remember { mutableStateOf(false) }
+    var isLibrarySectionOpen by rememberSaveable { mutableStateOf(false) }
     var isProfileSettingsOpen by remember { mutableStateOf(false) }
+
+    // Hoisted scroll states survive full-screen readers/players and tab switches
+    val homeListState = rememberLazyListState()
+    val libraryBooksListState = rememberLazyListState()
+    val libraryVideosListState = rememberLazyListState()
+    val libraryCoursesListState = rememberLazyListState()
+    val libraryRecipesListState = rememberLazyListState()
+    val libraryAudiosListState = rememberLazyListState()
 
     val navigateToTab: (AppTab) -> Unit = { target ->
         if (target != uiState.activeTab) {
             isHomeArticleOpen = false
-            isLibrarySubViewOpen = false
             isProfileSettingsOpen = false
             if (target == AppTab.HOME) {
                 tabBackStack.clear()
@@ -353,9 +362,17 @@ fun MashyguuApp(
                 SupportChatScreen(
                     thread = uiState.userSupportThread,
                     messages = uiState.activeSupportMessages,
+                    paymentBanks = uiState.paymentBanks,
+                    hasPendingTopUp = uiState.topUpRequests.any {
+                        it.userId == uiState.userId && it.status == com.example.data.TopUpStatus.PENDING
+                    },
+                    isSubmittingTopUp = uiState.isSubmittingTopUp,
                     onSendMessage = { viewModel.sendUserSupportMessage(it) },
                     onSendPhoto = { viewModel.sendUserSupportPhoto(it) },
                     onSendVoice = { b64, dur -> viewModel.sendUserSupportVoice(b64, dur) },
+                    onSubmitTopUpReceipt = { bank, amount, uri ->
+                        viewModel.submitDynamicTopUpRequest(bank, amount, "", uri, "")
+                    },
                     onBack = { viewModel.closeSupportChat() }
                 )
             }
@@ -502,12 +519,20 @@ fun MashyguuApp(
                                 onOpenNews = { viewModel.openNewsScreen() },
                                 onOpenArticleTarget = { t, id -> viewModel.openArticleTarget(t, id) },
                                 onArticleOpenChanged = { isHomeArticleOpen = it },
+                                listState = homeListState,
                                 contentPadding = contentPad
                             )
 
                             AppTab.LIBRARY -> LibraryHubScreen(
                                 selectedSubTab = uiState.librarySubTab,
                                 onSelectSubTab = { viewModel.selectLibrarySubTab(it) },
+                                isSectionOpen = isLibrarySectionOpen,
+                                onSectionOpenChanged = { isLibrarySectionOpen = it },
+                                booksListState = libraryBooksListState,
+                                videosListState = libraryVideosListState,
+                                coursesListState = libraryCoursesListState,
+                                recipesListState = libraryRecipesListState,
+                                audiosListState = libraryAudiosListState,
                                 uiState = uiState,
                                 currentUserId = uiState.userId,
                                 isAdmin = isAdmin,
@@ -603,7 +628,7 @@ fun MashyguuApp(
                                         LibrarySubTab.EXERCISES -> Unit
                                     }
                                 },
-                                onSubViewOpenChanged = { isLibrarySubViewOpen = it },
+                                onSubViewOpenChanged = { /* handled via hoisted isLibrarySectionOpen */ },
                                 contentPadding = contentPad
                             )
 
@@ -714,7 +739,7 @@ fun MashyguuApp(
                     }
 
                     val hideBottomNav = (uiState.activeTab == AppTab.HOME && isHomeArticleOpen) ||
-                        (uiState.activeTab == AppTab.LIBRARY && isLibrarySubViewOpen) ||
+                        (uiState.activeTab == AppTab.LIBRARY && isLibrarySectionOpen) ||
                         (uiState.activeTab == AppTab.PROFILE && isProfileSettingsOpen)
 
                     if (!hideBottomNav) {
@@ -732,7 +757,7 @@ fun MashyguuApp(
 
         val hideSnackNavOffset = isFullScreenOverlay ||
             (uiState.activeTab == AppTab.HOME && isHomeArticleOpen) ||
-            (uiState.activeTab == AppTab.LIBRARY && isLibrarySubViewOpen) ||
+            (uiState.activeTab == AppTab.LIBRARY && isLibrarySectionOpen) ||
             (uiState.activeTab == AppTab.PROFILE && isProfileSettingsOpen)
 
         SnackbarHost(

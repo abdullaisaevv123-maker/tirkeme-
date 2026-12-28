@@ -9,15 +9,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,8 +43,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -51,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
 import com.example.data.LocalV2Strings
@@ -61,9 +65,9 @@ import com.example.data.UploadContentType
 import com.example.ui.components.PillBadge
 
 /**
- * Ultra-clean Book Library showcase:
- * Shows ONLY Admin-uploaded books with BIG visual cover previews.
- * Zero built-in text clutter or long paragraphs.
+ * Clean vertical list Book Library:
+ * Displays razor-sharp cover previews on the left with zero dark scrims over custom covers,
+ * paired with crisp metadata, badges, and actions on the right.
  */
 @Composable
 fun BookLibraryScreen(
@@ -74,7 +78,8 @@ fun BookLibraryScreen(
     onOpenSharedPdf: (SharedPdfItem) -> Unit,
     onDeleteSharedPdf: (SharedPdfItem) -> Unit,
     contentPadding: PaddingValues,
-    showHeader: Boolean = true
+    showHeader: Boolean = true,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val s = LocalAppStrings.current
     val ex = LocalExtendedStrings.current
@@ -131,136 +136,159 @@ fun BookLibraryScreen(
                 }
             }
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = 10.dp,
+                    top = 8.dp,
                     bottom = contentPadding.calculateBottomPadding() + 104.dp
                 ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxSize()
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(visibleSharedPdfs, key = { it.id }) { pdf ->
                     val unlocked = isAdmin || pdf.priceKgs == 0 ||
                         purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.PDF, pdf.id))
                     val thumb by rememberBase64Bitmap(pdf.coverThumbBase64)
                     val isLoading = downloadingSharedPdfId == pdf.id
+                    val hasCoverUrl = pdf.coverImageUrl.isNotBlank()
 
                     Card(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(3f / 4f)
                             .clickable { onOpenSharedPdf(pdf) }
                             .testTag("book_cover_card_${pdf.id}")
                     ) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            val bmp = thumb
-                            if (bmp != null && !bmp.isRecycled) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = pdf.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                colors = listOf(
-                                                    MaterialTheme.colorScheme.primaryContainer,
-                                                    MaterialTheme.colorScheme.secondaryContainer
-                                                )
-                                            )
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        Icons.Outlined.PictureAsPdf,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.65f),
-                                        modifier = Modifier.size(54.dp)
-                                    )
-                                }
-                            }
-
-                            // Subtle bottom gradient for crisp title readability
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Crisp, unobstructed book cover thumbnail
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(100.dp)
-                                    .align(Alignment.BottomCenter)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
-                                        )
-                                    )
-                            )
-
-                            // Top badges (free preview / price / admin delete)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .align(Alignment.TopCenter)
-                                    .padding(8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .width(82.dp)
+                                    .height(114.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center
                             ) {
-                                if (!unlocked && pdf.priceKgs > 0) {
-                                    PillBadge(
-                                        text = "${pdf.priceKgs} ${w.walletCurrency}",
-                                        containerColor = Color(0xFFD4AF37),
-                                        contentColor = Color(0xFF1A1405)
-                                    )
-                                } else {
-                                    PillBadge(
-                                        text = "${pdf.pageCount} б.",
-                                        containerColor = Color.Black.copy(alpha = 0.55f),
-                                        contentColor = Color.White
-                                    )
-                                }
-                                if (isAdmin) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.5f)
-                                    ) {
-                                        IconButton(onClick = { pendingDelete = pdf }) {
+                                val bmp = thumb
+                                when {
+                                    hasCoverUrl -> {
+                                        AsyncImage(
+                                            model = pdf.coverImageUrl,
+                                            contentDescription = pdf.title,
+                                            contentScale = ContentScale.Crop,
+                                            filterQuality = FilterQuality.High,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    bmp != null && !bmp.isRecycled -> {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = pdf.title,
+                                            contentScale = ContentScale.Crop,
+                                            filterQuality = FilterQuality.High,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    else -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        colors = listOf(
+                                                            MaterialTheme.colorScheme.primaryContainer,
+                                                            MaterialTheme.colorScheme.secondaryContainer
+                                                        )
+                                                    )
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
                                             Icon(
-                                                Icons.Outlined.DeleteOutline,
-                                                contentDescription = s.delete,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
+                                                Icons.Outlined.PictureAsPdf,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                                                modifier = Modifier.size(34.dp)
                                             )
                                         }
                                     }
                                 }
-                            }
 
-                            if (isLoading) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Color.Black.copy(alpha = 0.35f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+                                if (isLoading) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color.Black.copy(alpha = 0.35f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
                                 }
                             }
 
+                            // Metadata & badges
                             Column(
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                Text(
+                                    text = pdf.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+
+                                if (pdf.description.isNotBlank()) {
+                                    Text(
+                                        text = pdf.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    PillBadge(
+                                        text = "${pdf.pageCount} б.",
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+
+                                    if (!unlocked && pdf.priceKgs > 0) {
+                                        PillBadge(
+                                            text = "${pdf.priceKgs} ${w.walletCurrency}",
+                                            containerColor = Color(0xFFD4AF37),
+                                            contentColor = Color(0xFF1A1405)
+                                        )
+                                    } else if (unlocked && pdf.priceKgs > 0) {
+                                        PillBadge(
+                                            text = "OK",
+                                            containerColor = Color(0xFF16A34A).copy(alpha = 0.16f),
+                                            contentColor = Color(0xFF15803D)
+                                        )
+                                    }
+                                }
+
                                 if (!unlocked && pdf.isPagedMode && pdf.freePreviewPages > 0) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -269,24 +297,40 @@ fun BookLibraryScreen(
                                         Icon(
                                             Icons.Outlined.Lock,
                                             contentDescription = null,
-                                            tint = Color(0xFFFFD54F),
+                                            tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(13.dp)
                                         )
                                         Text(
                                             text = v2.bookFreePagesBadge(pdf.freePreviewPages),
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFFFFD54F),
-                                            fontWeight = FontWeight.Bold
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
-                                Text(
-                                    text = pdf.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                            }
+
+                            // Trailing action (Admin delete or lock indicator)
+                            if (isAdmin) {
+                                IconButton(
+                                    onClick = { pendingDelete = pdf },
+                                    modifier = Modifier.testTag("book_delete_${pdf.id}")
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.DeleteOutline,
+                                        contentDescription = s.delete,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            } else if (!unlocked) {
+                                Icon(
+                                    Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    tint = Color(0xFFB38A12),
+                                    modifier = Modifier.padding(end = 4.dp).size(20.dp)
                                 )
                             }
                         }
