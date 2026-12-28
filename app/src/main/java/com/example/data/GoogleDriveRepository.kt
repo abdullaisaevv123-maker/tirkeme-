@@ -24,7 +24,8 @@ import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
 
-const val GOOGLE_DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+const val GOOGLE_DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive"
+const val GOOGLE_DRIVE_APP_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 
 enum class DriveFolderTarget(val key: String, val defaultFolderName: String, val mediaTypeTag: String) {
     VIDEO("video", "ChempionMen Videos", "video"),
@@ -352,13 +353,14 @@ class GoogleDriveRepository(
         val reason = runCatching {
             val errObj = JSONObject(body).optJSONObject("error")
             val msg = errObj?.optString("message").orEmpty()
+            val status = errObj?.optString("status").orEmpty()
             val detail = errObj?.optJSONArray("errors")?.optJSONObject(0)?.optString("reason").orEmpty()
-            listOf(detail, msg).filter { it.isNotBlank() }.joinToString(": ")
-        }.getOrDefault(body.take(140))
+            listOf(status, detail, msg).filter { it.isNotBlank() }.distinct().joinToString(": ")
+        }.getOrDefault(body.replace(Regex("[\r\n]+"), " ").trim().take(180))
         return when (code) {
             401 -> "Google Drive токени эскирген (401). Кайра туташтырыңыз."
             403 -> "Google Drive 403 (${reason.ifBlank { "уруксат жок" }}). Drive API күйгүзүлгөнүн жана аккаунт туташтырылганын текшериңиз."
-            else -> "Google Drive ($code): ${reason.take(140)}"
+            else -> "Google Drive ($code): ${reason.take(180)}"
         }
     }
 
@@ -367,9 +369,28 @@ class GoogleDriveRepository(
      * was deleted, or returns 403/404 under `drive.file`, automatically creates/uses the current
      * account's own folder (or Drive root as last resort) so uploads never stall with folder 403.
      */
-    private fun normalizeMimeType(raw: String): String {
+    private fun normalizeMimeType(raw: String, displayName: String = "", mediaTypeTag: String = ""): String {
         val base = raw.substringBefore(';').trim().lowercase()
-        return if (base.contains('/') && base.length in 3..120) base else "application/octet-stream"
+        if (base.contains('/') && base.length in 3..120 && base != "application/octet-stream") {
+            return base
+        }
+        val lowerName = displayName.lowercase()
+        return when {
+            lowerName.endsWith(".webm") -> "video/webm"
+            lowerName.endsWith(".mov") -> "video/quicktime"
+            lowerName.endsWith(".mkv") -> "video/x-matroska"
+            lowerName.endsWith(".mp4") || lowerName.endsWith(".m4v") -> "video/mp4"
+            lowerName.endsWith(".pdf") -> "application/pdf"
+            lowerName.endsWith(".mp3") -> "audio/mpeg"
+            lowerName.endsWith(".m4a") -> "audio/mp4"
+            lowerName.endsWith(".wav") -> "audio/wav"
+            lowerName.endsWith(".ogg") -> "audio/ogg"
+            mediaTypeTag == "video" -> "video/mp4"
+            mediaTypeTag == "pdf" -> "application/pdf"
+            mediaTypeTag == "audio" -> "audio/mpeg"
+            base.contains('/') && base.length in 3..120 -> base
+            else -> "application/octet-stream"
+        }
     }
 
     private fun truncateUtf8(raw: String, maxBytes: Int): String {
@@ -400,7 +421,12 @@ class GoogleDriveRepository(
         folderId: String?,
         mediaTypeTag: String = "video"
     ): JSONObject {
-        val cleanName = displayName.trim().ifBlank { "media" }.take(120)
+        val sanitized = displayName
+            .replace(Regex("[\\u0000-\\u001F\\u007F]"), " ")
+            .replace('/', '_')
+            .replace('\\', '_')
+            .trim()
+        val cleanName = sanitized.ifBlank { "media" }.take(120)
         return JSONObject().apply {
             put("name", cleanName)
             if (!folderId.isNullOrBlank() && !folderId.trim().equals("root", ignoreCase = true)) {
@@ -606,16 +632,17 @@ class GoogleDriveRepository(
         totalSize: Long
     ): Pair<Long?, JSONObject?> {
         return runCatching {
+            val rangeTotal = if (totalSize > 0L) totalSize.toString() else "*"
             val probeReq = Request.Builder()
                 .url(uploadUrl)
                 .header("Authorization", "Bearer $token")
-                .header("Content-Range", "bytes */$totalSize")
+                .header("Content-Range", "bytes */$rangeTotal")
                 .put(ByteArray(0).toRequestBody(null))
                 .build()
-            client.newCall(probeReq).execute().use { resp ->
+            uploadClient.newCall(probeReq).execute().use { resp ->
                 when (resp.code) {
                     308 -> parseRangeNextByte(resp.header("Range")) to null
-                    200, 201 -> totalSize to JSONObject(resp.body?.string().orEmpty())
+                    200, 201 -> maxOf(totalSize, 0L) to JSONObject(resp.body?.string().orEmpty())
                     else -> null to null
                 }
             }
@@ -681,7 +708,7 @@ class GoogleDriveRepository(
                 }
                 .post(meta.toString().toRequestBody("application/json; charset=UTF-8".toMediaType()))
                 .build()
-            val location = client.newCall(initReq).execute().use { resp ->
+            val location = uploadClient.newCall(initReq).execute().use { resp ->
                 if ((resp.code == 401 || resp.code == 403) && !refreshed && onTokenRefresh != null) {
                     val nextTok = onTokenRefresh()
                     if (!nextTok.isNullOrBlank()) {
@@ -710,20 +737,15 @@ class GoogleDriveRepository(
         onTokenRefresh: (suspend () -> String?)?,
         onStats: (progress: Float, bytesSent: Long, totalBytes: Long, speedBytesPerSec: Double) -> Unit
     ): Pair<String, JSONObject> {
-        // Fast yet heap-safe chunk sizing (4 MB = 16 x 256 KB; falls back to 1 MB -> 512 KB if heap is tight)
-        // Eliminates OutOfMemoryError crashes while streaming files up to 10 GB+.
-        val (chunkSize, buffer) = try {
-            val sz = 4 * 1024 * 1024
-            sz to ByteArray(sz)
-        } catch (_: OutOfMemoryError) {
-            try {
-                val sz = 1024 * 1024
-                sz to ByteArray(sz)
-            } catch (_: OutOfMemoryError) {
-                val sz = 512 * 1024
-                sz to ByteArray(sz)
-            }
-        }
+        // Optimal Android streaming chunks (4 MB = 16 x 256 KB) with automatic OOM fallback: 4 MB -> 2 MB -> 1 MB -> 512 KB.
+        val (chunkSize, buffer) = listOf(4 * 1024 * 1024, 2 * 1024 * 1024, 1024 * 1024, 512 * 1024)
+            .firstNotNullOfOrNull { sz ->
+                try {
+                    sz to ByteArray(sz)
+                } catch (_: OutOfMemoryError) {
+                    null
+                }
+            } ?: (512 * 1024).let { it to ByteArray(it) }
         val normalizedMime = normalizeMimeType(safeMime)
         val mediaType = runCatching { normalizedMime.toMediaType() }
             .getOrDefault("application/octet-stream".toMediaType())
@@ -765,6 +787,7 @@ class GoogleDriveRepository(
 
             var attempt = 0
             var chunkDone = false
+            var omitAuthHeader = false
             var lastErr: IOException? = null
             while (attempt < 8 && !chunkDone) {
                 attempt += 1
@@ -774,7 +797,11 @@ class GoogleDriveRepository(
                 }
                 val putReq = Request.Builder()
                     .url(uploadUrl)
-                    .header("Authorization", "Bearer $activeToken")
+                    .apply {
+                        if (!omitAuthHeader && activeToken.isNotBlank()) {
+                            header("Authorization", "Bearer $activeToken")
+                        }
+                    }
                     .header("Content-Type", normalizedMime)
                     .header("Content-Range", "bytes $offset-$endByte/$contentRangeTotal")
                     .put(reqBody)
@@ -785,7 +812,8 @@ class GoogleDriveRepository(
                             308 -> {
                                 // Drive may acknowledge only part of a chunk. Never jump to
                                 // endByte + 1 unless Range or a status probe confirms those bytes.
-                                val acknowledgedNext = parseRangeNextByte(resp.header("Range"))
+                                val rawRange = resp.header("Range")
+                                val acknowledgedNext = parseRangeNextByte(rawRange)
                                 if (acknowledgedNext != null && acknowledgedNext > offset) {
                                     offset = if (totalSize > 0L) minOf(acknowledgedNext, totalSize) else acknowledgedNext
                                     emitStats(offset)
@@ -808,7 +836,7 @@ class GoogleDriveRepository(
                                             return@use
                                         }
                                     }
-                                    lastErr = IOException("Google Drive upload жасалган байттарды ырастаган жок (308).")
+                                    lastErr = IOException("Google Drive upload жасалган байттарды ырастаган жок (308, Range=${rawRange ?: "none"}, offset=$offset).")
                                     if (attempt < 8) Thread.sleep(minOf(8000L, 1000L * attempt))
                                 }
                             }
@@ -826,9 +854,16 @@ class GoogleDriveRepository(
                                     if (!nextTok.isNullOrBlank()) {
                                         refreshedOnChunk = true
                                         activeToken = nextTok
+                                        omitAuthHeader = false
                                         lastErr = IOException(formatDriveHttpError(resp.code, errBody))
                                         return@use
                                     }
+                                }
+                                if (!omitAuthHeader) {
+                                    // Pre-authenticated resumable session URLs remain valid even if the bearer token expired mid-upload.
+                                    omitAuthHeader = true
+                                    lastErr = IOException(formatDriveHttpError(resp.code, errBody))
+                                    return@use
                                 }
                                 throw IOException(formatDriveHttpError(resp.code, errBody))
                             }
@@ -908,7 +943,7 @@ class GoogleDriveRepository(
         onStats: (progress: Float, bytesSent: Long, totalBytes: Long, speedBytesPerSec: Double) -> Unit = { _, _, _, _ -> }
     ): Result<DriveFileSummary> = withContext(Dispatchers.IO) {
         runCatching {
-            val safeMime = normalizeMimeType(mimeType)
+            val safeMime = normalizeMimeType(mimeType, displayName, mediaTypeTag)
             val totalSize = resolveUriLength(uri, knownSizeBytes)
             val (activeTokenInit, uploadUrl) = initiateResumableSession(
                 accessToken = accessToken,
@@ -934,25 +969,68 @@ class GoogleDriveRepository(
                         }.getOrDefault(false)
 
                         if (isSeekable && realTotal > 0L) {
-                            sendResumableChunked(
-                                initialToken = activeTokenInit,
-                                uploadUrl = uploadUrl,
-                                safeMime = safeMime,
-                                totalSize = realTotal,
-                                readChunkAt = { off, buf, maxLen ->
-                                    channel.position(startOffset + off)
-                                    var filled = 0
-                                    while (filled < maxLen) {
-                                        val bb = ByteBuffer.wrap(buf, filled, maxLen - filled)
-                                        val r = channel.read(bb)
-                                        if (r <= 0) break
-                                        filled += r
-                                    }
-                                    filled
-                                },
-                                onTokenRefresh = onTokenRefresh,
-                                onStats = onStats
-                            )
+                            var fallbackStream: java.io.InputStream? = null
+                            var fallbackPos = 0L
+                            var useFallback = false
+                            try {
+                                sendResumableChunked(
+                                    initialToken = activeTokenInit,
+                                    uploadUrl = uploadUrl,
+                                    safeMime = safeMime,
+                                    totalSize = realTotal,
+                                    readChunkAt = { off, buf, maxLen ->
+                                        var channelRead: Int? = null
+                                        if (!useFallback) {
+                                            try {
+                                                channel.position(startOffset + off)
+                                                var filled = 0
+                                                while (filled < maxLen) {
+                                                    val bb = ByteBuffer.wrap(buf, filled, maxLen - filled)
+                                                    val r = channel.read(bb)
+                                                    if (r <= 0) break
+                                                    filled += r
+                                                }
+                                                channelRead = filled
+                                            } catch (_: IOException) {
+                                                useFallback = true
+                                            }
+                                        }
+                                        if (channelRead != null) {
+                                            channelRead
+                                        } else {
+                                            var cur = fallbackStream
+                                            if (cur == null || off < fallbackPos) {
+                                                runCatching { cur?.close() }
+                                                cur = context.contentResolver.openInputStream(uri)
+                                                    ?: throw IOException("Файлды окуп болгон жок.")
+                                                fallbackStream = cur
+                                                fallbackPos = 0L
+                                            }
+                                            while (fallbackPos < off) {
+                                                val skipped = cur.skip(off - fallbackPos)
+                                                if (skipped <= 0L) {
+                                                    if (cur.read() == -1) break
+                                                    fallbackPos += 1L
+                                                } else {
+                                                    fallbackPos += skipped
+                                                }
+                                            }
+                                            var filled = 0
+                                            while (filled < maxLen) {
+                                                val r = cur.read(buf, filled, maxLen - filled)
+                                                if (r <= 0) break
+                                                filled += r
+                                            }
+                                            fallbackPos += filled
+                                            filled
+                                        }
+                                    },
+                                    onTokenRefresh = onTokenRefresh,
+                                    onStats = onStats
+                                )
+                            } finally {
+                                runCatching { fallbackStream?.close() }
+                            }
                         } else {
                             // Sequential stream reader fallback (re-opens stream only if offset moves backwards)
                             var streamPos = 0L
@@ -1068,7 +1146,7 @@ class GoogleDriveRepository(
     ): Result<DriveFileSummary> = withContext(Dispatchers.IO) {
         runCatching {
             require(file.exists() && file.length() > 0L) { "Файл бош же окулган жок." }
-            val safeMime = normalizeMimeType(mimeType)
+            val safeMime = normalizeMimeType(mimeType, displayName.ifBlank { file.name }, mediaTypeTag)
             val totalSize = file.length()
             val (activeTokenInit, uploadUrl) = initiateResumableSession(
                 accessToken = accessToken,

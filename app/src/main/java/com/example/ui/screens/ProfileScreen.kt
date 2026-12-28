@@ -67,6 +67,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -140,6 +142,7 @@ fun ProfileScreen(
     onCreateDriveSubfolder: suspend (String, String, String?) -> Result<DriveFileSummary> = { _, _, _ -> Result.failure(IllegalStateException()) },
     onSaveDriveConnection: (String, String) -> Unit = { _, _ -> },
     onSaveTypedDriveFolder: (DriveFolderTarget, String, String) -> Unit = { _, _, _ -> },
+    onSettingsOpenChanged: (Boolean) -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val s = LocalAppStrings.current
@@ -152,6 +155,13 @@ fun ProfileScreen(
     var showEditDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showSettingsSheet) {
+        onSettingsOpenChanged(showSettingsSheet)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onSettingsOpenChanged(false) }
+    }
 
     val displayName = uiState.prefs.displayName.ifBlank { userDisplayName.ifBlank { ex.homeDefaultName } }
     val booksCount = uiState.purchases.count { it.itemType == UploadContentType.PDF }
@@ -432,7 +442,7 @@ fun ProfileScreen(
                         .fillMaxSize()
                         .padding(
                             top = contentPadding.calculateTopPadding() + 12.dp,
-                            bottom = contentPadding.calculateBottomPadding() + 20.dp
+                            bottom = contentPadding.calculateBottomPadding() + 28.dp
                         )
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -623,6 +633,7 @@ fun ProfileScreen(
                             Text(s.signOutBtn, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                    Spacer(Modifier.height(12.dp))
                 }
             }
         }

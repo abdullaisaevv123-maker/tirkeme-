@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.DriveConnectionItem
 import com.example.data.DriveFileSummary
 import com.example.data.DriveFolderTarget
+import com.example.data.GOOGLE_DRIVE_APP_FILE_SCOPE
 import com.example.data.GOOGLE_DRIVE_FILE_SCOPE
 import com.example.data.GoogleDriveRepository
 import com.example.data.LocalAppStrings
@@ -135,6 +136,7 @@ fun AdminDriveSection(
     var editingManualTarget by remember { mutableStateOf<DriveFolderTarget?>(null) }
     var manualInput by remember { mutableStateOf("") }
     var isBusy by remember { mutableStateOf(false) }
+    var connectErrorText by remember { mutableStateOf<String?>(null) }
     var folderFiles by remember { mutableStateOf<List<DriveFileSummary>>(emptyList()) }
     var filesDialogTitle by remember { mutableStateOf("") }
     var showFilesDialog by remember { mutableStateOf(false) }
@@ -146,7 +148,9 @@ fun AdminDriveSection(
                 onSaveTypedFolder(target, folder.id, folder.name)
                 Toast.makeText(context, "${folder.name} ✓", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
-                Toast.makeText(context, err.localizedMessage ?: v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+                val msg = err.localizedMessage ?: v4.driveConnectFailedToast
+                connectErrorText = msg
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             }
             isBusy = false
         }
@@ -160,6 +164,7 @@ fun AdminDriveSection(
                 val authRes = Identity.getAuthorizationClient(activity).getAuthorizationResultFromIntent(result.data)
                 val token = authRes.accessToken
                 if (!token.isNullOrBlank()) {
+                    connectErrorText = null
                     onAccessTokenObtained(token)
                     if (myConnection == null) {
                         autoEnsureMissingFolder(token, folderTarget)
@@ -168,24 +173,31 @@ fun AdminDriveSection(
                         Toast.makeText(context, v4.driveConnectedToast(currentAdminEmail), Toast.LENGTH_SHORT).show()
                     }
                 } else {
-                    Toast.makeText(context, v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+                    connectErrorText = "Google Drive токени алынган жок (RESULT_OK, token=null)."
+                    Toast.makeText(context, connectErrorText, Toast.LENGTH_LONG).show()
                 }
             }.onFailure { err ->
-                val detail = err.localizedMessage?.take(120).orEmpty()
-                Toast.makeText(context, if (detail.isNotBlank()) "${v4.driveConnectFailedToast} ($detail)" else v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+                val detail = err.localizedMessage?.take(180).orEmpty().ifBlank { err.javaClass.simpleName }
+                connectErrorText = "${v4.driveConnectFailedToast} ($detail)"
+                Toast.makeText(context, connectErrorText, Toast.LENGTH_LONG).show()
             }
+        } else {
+            val detail = "Уруксат берилген жок (code=${result.resultCode}). Төмөндөгү «drive.file» баскычы менен да туташса болот."
+            connectErrorText = detail
         }
         isBusy = false
     }
 
-    fun launchDriveConnect() {
+    fun launchDriveConnectWithScope(scopeUri: String) {
         if (activity == null) {
+            connectErrorText = v4.driveConnectFailedToast
             Toast.makeText(context, v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
             return
         }
+        connectErrorText = null
         isBusy = true
         val req = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(GOOGLE_DRIVE_FILE_SCOPE)))
+            .setRequestedScopes(listOf(Scope(scopeUri)))
             .build()
         Identity.getAuthorizationClient(activity)
             .authorize(req)
@@ -197,15 +209,19 @@ fun AdminDriveSection(
                             authLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
                         }.onFailure { err ->
                             isBusy = false
-                            Toast.makeText(context, "${v4.driveConnectFailedToast} (${err.localizedMessage?.take(80).orEmpty()})", Toast.LENGTH_LONG).show()
+                            val detail = err.localizedMessage?.take(140).orEmpty().ifBlank { err.javaClass.simpleName }
+                            connectErrorText = "${v4.driveConnectFailedToast} ($detail)"
+                            Toast.makeText(context, connectErrorText, Toast.LENGTH_LONG).show()
                         }
                     } else {
                         isBusy = false
-                        Toast.makeText(context, v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+                        connectErrorText = "${v4.driveConnectFailedToast} (pendingIntent=null)"
+                        Toast.makeText(context, connectErrorText, Toast.LENGTH_LONG).show()
                     }
                 } else {
                     val token = res.accessToken
                     if (!token.isNullOrBlank()) {
+                        connectErrorText = null
                         onAccessTokenObtained(token)
                         if (myConnection == null) {
                             autoEnsureMissingFolder(token, folderTarget)
@@ -215,15 +231,21 @@ fun AdminDriveSection(
                         }
                     } else {
                         isBusy = false
-                        Toast.makeText(context, v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+                        connectErrorText = "${v4.driveConnectFailedToast} (accessToken=null)"
+                        Toast.makeText(context, connectErrorText, Toast.LENGTH_LONG).show()
                     }
                 }
             }
             .addOnFailureListener { err ->
                 isBusy = false
-                val msg = err.localizedMessage?.take(120).orEmpty()
-                Toast.makeText(context, if (msg.isNotBlank()) "${v4.driveConnectFailedToast} ($msg)" else v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+                val msg = err.localizedMessage?.take(180).orEmpty().ifBlank { err.javaClass.simpleName }
+                connectErrorText = "${v4.driveConnectFailedToast} ($msg)"
+                Toast.makeText(context, connectErrorText, Toast.LENGTH_LONG).show()
             }
+    }
+
+    fun launchDriveConnect() {
+        launchDriveConnectWithScope(GOOGLE_DRIVE_FILE_SCOPE)
     }
 
     fun openDriveFolderUrl(folderId: String) {
@@ -355,6 +377,28 @@ fun AdminDriveSection(
                         Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(v4.driveConnectBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (!connectErrorText.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = connectErrorText.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { launchDriveConnectWithScope(GOOGLE_DRIVE_APP_FILE_SCOPE) },
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_drive_connect_app_scope_btn")
+                    ) {
+                        Text("Жөнөкөй режимде туташуу (drive.file)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             } else {

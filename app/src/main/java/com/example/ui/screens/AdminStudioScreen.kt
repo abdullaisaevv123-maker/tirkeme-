@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -36,6 +40,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Article
@@ -43,9 +48,11 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Headphones
@@ -95,6 +102,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -201,6 +209,8 @@ fun AdminStudioScreen(
     isTestingCloudinary: Boolean,
     uploadProgress: Float?,
     uploadStatusText: String?,
+    uploadErrorText: String? = null,
+    onClearUploadError: () -> Unit = {},
     isUploading: Boolean,
     allPdfs: List<SharedPdfItem>,
     allVideos: List<SharedVideoItem>,
@@ -494,6 +504,8 @@ fun AdminStudioScreen(
                     isTestingCloudinary = isTestingCloudinary,
                     uploadProgress = uploadProgress,
                     uploadStatusText = uploadStatusText,
+                    uploadErrorText = uploadErrorText,
+                    onClearUploadError = onClearUploadError,
                     isUploading = isUploading,
                     onInspectMedia = onInspectMedia,
                     onSaveCloudinarySettings = onSaveCloudinarySettings,
@@ -528,6 +540,8 @@ fun AdminStudioScreen(
                     isTestingCloudinary = isTestingCloudinary,
                     uploadProgress = uploadProgress,
                     uploadStatusText = uploadStatusText,
+                    uploadErrorText = uploadErrorText,
+                    onClearUploadError = onClearUploadError,
                     isUploading = isUploading,
                     onInspectMedia = onInspectMedia,
                     onSaveCloudinarySettings = onSaveCloudinarySettings,
@@ -561,6 +575,8 @@ fun AdminStudioScreen(
                     isTestingCloudinary = isTestingCloudinary,
                     uploadProgress = uploadProgress,
                     uploadStatusText = uploadStatusText,
+                    uploadErrorText = uploadErrorText,
+                    onClearUploadError = onClearUploadError,
                     isUploading = isUploading,
                     onInspectMedia = onInspectMedia,
                     onSaveCloudinarySettings = onSaveCloudinarySettings,
@@ -594,6 +610,8 @@ fun AdminStudioScreen(
                     isTestingCloudinary = isTestingCloudinary,
                     uploadProgress = uploadProgress,
                     uploadStatusText = uploadStatusText,
+                    uploadErrorText = uploadErrorText,
+                    onClearUploadError = onClearUploadError,
                     isUploading = isUploading,
                     onInspectMedia = onInspectMedia,
                     onSaveCloudinarySettings = onSaveCloudinarySettings,
@@ -895,6 +913,8 @@ private fun AdminMediaUploadForm(
     isTestingCloudinary: Boolean,
     uploadProgress: Float?,
     uploadStatusText: String?,
+    uploadErrorText: String? = null,
+    onClearUploadError: () -> Unit = {},
     isUploading: Boolean,
     onInspectMedia: suspend (Uri) -> Result<SelectedMediaInfo>,
     onSaveCloudinarySettings: (CloudinarySettings) -> Unit,
@@ -913,6 +933,7 @@ private fun AdminMediaUploadForm(
     val v2 = LocalV2Strings.current
     val v3 = LocalV3Strings.current
     val v4 = LocalV4Strings.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var targetLanguage by remember(defaultLanguage) { mutableStateOf(defaultLanguage) }
@@ -936,7 +957,7 @@ private fun AdminMediaUploadForm(
 
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            mainFileUri = uri; driveLinkInput = ""; validationError = null
+            mainFileUri = uri; driveLinkInput = ""; validationError = null; onClearUploadError()
             scope.launch {
                 val info = onInspectMedia(uri).getOrNull()
                 mainFileName = info?.displayName ?: "PDF"
@@ -947,7 +968,7 @@ private fun AdminMediaUploadForm(
     }
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            mainFileUri = uri; driveLinkInput = ""; validationError = null
+            mainFileUri = uri; driveLinkInput = ""; validationError = null; onClearUploadError()
             scope.launch {
                 val info = onInspectMedia(uri).getOrNull()
                 mainFileName = info?.displayName ?: "Audio"
@@ -958,7 +979,7 @@ private fun AdminMediaUploadForm(
     }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
-            mainFileUri = uri; driveLinkInput = ""; validationError = null
+            mainFileUri = uri; driveLinkInput = ""; validationError = null; onClearUploadError()
             scope.launch {
                 val info = onInspectMedia(uri).getOrNull()
                 mainFileName = info?.displayName ?: "Video"
@@ -1185,7 +1206,60 @@ private fun AdminMediaUploadForm(
                     }
                 }
 
+                if (!uploadErrorText.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("admin_upload_error_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = uploadErrorText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("upload_error", uploadErrorText))
+                                        Toast.makeText(context, "Көчүрүлдү", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Көчүрүү", maxLines = 1)
+                                }
+                                TextButton(
+                                    onClick = onClearUploadError,
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Жабуу", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 val extractedDriveId = GoogleDriveRepository.extractDriveId(driveLinkInput)
+                if (uploadType != UploadContentType.COURSE && driveAccessToken.isNullOrBlank() && extractedDriveId.isBlank()) {
+                    Text(
+                        text = "Биринчи жогорудагы картадан же Профиль → ⋮ → Google Дисктен аккаунтту туташтырыңыз.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Button(
                     onClick = {
                         val cleanTitle = title.trim()

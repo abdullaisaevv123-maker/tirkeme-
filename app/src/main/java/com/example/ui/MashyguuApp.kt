@@ -79,6 +79,7 @@ fun MashyguuApp(
     val myExerciseLogs by viewModel.exerciseLogs.collectAsStateWithLifecycle()
     val activeCourseModules by viewModel.activeCourseModules.collectAsStateWithLifecycle()
     val pendingExerciseTimer by viewModel.pendingExerciseTimer.collectAsStateWithLifecycle()
+    val mediaUploadError by viewModel.mediaUploadError.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val v2 = LocalV2Strings.current
     val context = LocalContext.current
@@ -91,11 +92,13 @@ fun MashyguuApp(
     var lastBackPressMillis by remember { mutableLongStateOf(0L) }
     var isHomeArticleOpen by remember { mutableStateOf(false) }
     var isLibrarySubViewOpen by remember { mutableStateOf(false) }
+    var isProfileSettingsOpen by remember { mutableStateOf(false) }
 
     val navigateToTab: (AppTab) -> Unit = { target ->
         if (target != uiState.activeTab) {
             isHomeArticleOpen = false
             isLibrarySubViewOpen = false
+            isProfileSettingsOpen = false
             if (target == AppTab.HOME) {
                 tabBackStack.clear()
             } else {
@@ -402,6 +405,8 @@ fun MashyguuApp(
                     isTestingCloudinary = uiState.isTestingCloudinary,
                     uploadProgress = uiState.mediaUploadProgress,
                     uploadStatusText = uiState.mediaUploadStatusText,
+                    uploadErrorText = mediaUploadError,
+                    onClearUploadError = { viewModel.clearMediaUploadError() },
                     isUploading = uiState.isUploadingMedia,
                     allPdfs = uiState.sharedPdfs,
                     allVideos = uiState.sharedVideos,
@@ -679,6 +684,7 @@ fun MashyguuApp(
                                 onCreateDriveSubfolder = { tok, name, parentId -> viewModel.createDriveSubfolder(tok, name, parentId) },
                                 onSaveDriveConnection = { folderId, folderName -> viewModel.saveDriveConnection(folderId, folderName) },
                                 onSaveTypedDriveFolder = { target, folderId, folderName -> viewModel.saveTypedDriveFolder(target, folderId, folderName) },
+                                onSettingsOpenChanged = { isProfileSettingsOpen = it },
                                 contentPadding = contentPad
                             )
 
@@ -708,7 +714,8 @@ fun MashyguuApp(
                     }
 
                     val hideBottomNav = (uiState.activeTab == AppTab.HOME && isHomeArticleOpen) ||
-                        (uiState.activeTab == AppTab.LIBRARY && isLibrarySubViewOpen)
+                        (uiState.activeTab == AppTab.LIBRARY && isLibrarySubViewOpen) ||
+                        (uiState.activeTab == AppTab.PROFILE && isProfileSettingsOpen)
 
                     if (!hideBottomNav) {
                         FloatingNavBar(
@@ -725,7 +732,8 @@ fun MashyguuApp(
 
         val hideSnackNavOffset = isFullScreenOverlay ||
             (uiState.activeTab == AppTab.HOME && isHomeArticleOpen) ||
-            (uiState.activeTab == AppTab.LIBRARY && isLibrarySubViewOpen)
+            (uiState.activeTab == AppTab.LIBRARY && isLibrarySubViewOpen) ||
+            (uiState.activeTab == AppTab.PROFILE && isProfileSettingsOpen)
 
         SnackbarHost(
             hostState = snackbarHostState,

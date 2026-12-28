@@ -39,6 +39,7 @@ import com.example.data.ExerciseLogItem
 import com.example.data.ExerciseScheduleHelper
 import com.example.data.ExerciseScheduleMode
 import com.example.data.ExerciseTimerItem
+import com.example.data.GOOGLE_DRIVE_APP_FILE_SCOPE
 import com.example.data.GOOGLE_DRIVE_FILE_SCOPE
 import com.example.data.GoogleDriveRepository
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
@@ -255,6 +256,8 @@ class AppViewModel(
     private val _isUploadingMedia = MutableStateFlow(false)
     private val _mediaUploadProgress = MutableStateFlow<Float?>(null)
     private val _mediaUploadStatusText = MutableStateFlow<String?>(null)
+    private val _mediaUploadError = MutableStateFlow<String?>(null)
+    val mediaUploadError: StateFlow<String?> = _mediaUploadError.asStateFlow()
     private val _isSubmittingTopUp = MutableStateFlow(false)
     private val _isPurchasing = MutableStateFlow(false)
     private val _downloadingSharedPdfId = MutableStateFlow<String?>(null)
@@ -1138,6 +1141,15 @@ class AppViewModel(
         return if (clean.isNotBlank()) "${currentExtended().studioUploadFailed} ($clean)" else currentExtended().studioUploadFailed
     }
 
+    fun clearMediaUploadError() {
+        _mediaUploadError.value = null
+    }
+
+    private fun reportUploadError(msg: String) {
+        _mediaUploadError.value = msg
+        _toastMessage.value = msg
+    }
+
     fun selectTab(tab: AppTab) {
         _activeTab.value = tab
     }
@@ -1320,28 +1332,33 @@ class AppViewModel(
      * Silently fetches or refreshes the Google Drive access token via Play Services AuthorizationClient.
      * Returns null if interactive user consent is required (no Activity resolution available here).
      */
-    suspend fun ensureDriveToken(forceRefresh: Boolean = false): String? {
-        val current = _driveAccessToken.value
-        if (!forceRefresh && !current.isNullOrBlank()) return current
-        return suspendCancellableCoroutine { cont ->
+    private suspend fun requestSilentTokenForScope(scope: String): String? =
+        suspendCancellableCoroutine { cont ->
             val req = AuthorizationRequest.builder()
-                .setRequestedScopes(listOf(Scope(GOOGLE_DRIVE_FILE_SCOPE)))
+                .setRequestedScopes(listOf(Scope(scope)))
                 .build()
             Identity.getAuthorizationClient(app)
                 .authorize(req)
                 .addOnSuccessListener { res ->
                     val token = if (!res.hasResolution()) res.accessToken?.takeIf { it.isNotBlank() } else null
-                    if (token != null) {
-                        _driveAccessToken.value = token
-                    } else if (forceRefresh) {
-                        _driveAccessToken.value = null
-                    }
                     if (cont.isActive) cont.resume(token)
                 }
                 .addOnFailureListener {
                     if (cont.isActive) cont.resume(null)
                 }
         }
+
+    suspend fun ensureDriveToken(forceRefresh: Boolean = false): String? {
+        val current = _driveAccessToken.value
+        if (!forceRefresh && !current.isNullOrBlank()) return current
+        val primary = requestSilentTokenForScope(GOOGLE_DRIVE_FILE_SCOPE)
+        val token = primary ?: requestSilentTokenForScope(GOOGLE_DRIVE_APP_FILE_SCOPE)
+        if (token != null) {
+            _driveAccessToken.value = token
+        } else if (forceRefresh) {
+            _driveAccessToken.value = null
+        }
+        return token
     }
 
     suspend fun ensureDriveFolder(accessToken: String, folderName: String): Result<DriveFileSummary> =
@@ -2243,10 +2260,11 @@ class AppViewModel(
             _isUploadingMedia.value = true
             _mediaUploadProgress.value = 0f
             _mediaUploadStatusText.value = null
+            _mediaUploadError.value = null
             try {
                 val localRes = pdfRepo.importPdf(pdfUri, title)
                 if (localRes.isFailure) {
-                    _toastMessage.value = currentStrings().pdfImportError
+                    reportUploadError(currentStrings().pdfImportError)
                     return@launch
                 }
                 val pdf = localRes.getOrThrow()
@@ -2263,7 +2281,7 @@ class AppViewModel(
                 val authorName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
 
                 if (driveToken.isNullOrBlank()) {
-                    _toastMessage.value = "Биринчи Настройкадан Google Дискти туташтырыңыз."
+                    reportUploadError("Биринчи Настройкадан Google Дискти туташтырыңыз.")
                     return@launch
                 }
 
@@ -2301,15 +2319,18 @@ class AppViewModel(
                         isAdultContent = isAdult,
                         uploadedByName = authorName
                     )
-                    _toastMessage.value = if (publish.isSuccess) currentExtended().studioPublishedToast
-                    else formatUploadError(publish.exceptionOrNull() ?: Exception("Firestore error"))
+                    if (publish.isSuccess) {
+                        _toastMessage.value = currentExtended().studioPublishedToast
+                    } else {
+                        reportUploadError(formatUploadError(publish.exceptionOrNull() ?: Exception("Firestore error")))
+                    }
                 } else {
-                    _toastMessage.value = formatUploadError(upRes.exceptionOrNull() ?: Exception("Drive upload error"))
+                    reportUploadError(formatUploadError(upRes.exceptionOrNull() ?: Exception("Drive upload error")))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                _toastMessage.value = formatUploadError(t)
+                reportUploadError(formatUploadError(t))
             } finally {
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
@@ -2335,10 +2356,11 @@ class AppViewModel(
             _isUploadingMedia.value = true
             _mediaUploadProgress.value = 0f
             _mediaUploadStatusText.value = null
+            _mediaUploadError.value = null
             try {
                 val driveToken = ensureDriveToken(forceRefresh = false)
                 if (driveToken.isNullOrBlank()) {
-                    _toastMessage.value = "Биринчи Настройкадан Google Дискти туташтырыңыз."
+                    reportUploadError("Биринчи Настройкадан Google Дискти туташтырыңыз.")
                     return@launch
                 }
 
@@ -2349,7 +2371,7 @@ class AppViewModel(
                 val knownSize = info?.sizeBytes ?: -1L
                 val maxAllowedBytes = 10L * 1024L * 1024L * 1024L // 10 GB
                 if (knownSize > maxAllowedBytes) {
-                    _toastMessage.value = "Видео өлчөмү 10 GBдан ашпашы керек."
+                    reportUploadError("Видео өлчөмү 10 GBдан ашпашы керек.")
                     return@launch
                 }
 
@@ -2378,37 +2400,37 @@ class AppViewModel(
                     _mediaUploadStatusText.value = formatUploadProgressText(p, total, speed)
                 }
                 val uploadedSize = upRes.getOrNull()?.sizeBytes ?: maxOf(knownSize, 0L)
-                val publishResult: Result<Unit> = upRes.fold(
-                    onSuccess = { drvFile ->
-                        cloudV4Repo.publishDriveVideo(
-                            videoId = videoId,
-                            title = title,
-                            description = description,
-                            previewText = previewText,
-                            priceKgs = priceKgs,
-                            driveFileId = drvFile.id,
-                            driveOwnerEmail = userEmail,
-                            fileSizeBytes = drvFile.sizeBytes.takeIf { it > 0L } ?: uploadedSize,
-                            durationSec = 0,
-                            coverThumbBase64 = coverThumb,
-                            language = language,
-                            isAdultContent = isAdult,
-                            videoFormat = safeFormat,
-                            uploadedByName = authorName
-                        )
-                    },
-                    onFailure = { Result.failure(it) }
+                if (upRes.isFailure) {
+                    reportUploadError("[DRIVE] ${formatUploadError(upRes.exceptionOrNull() ?: Exception("Drive upload error"), uploadedSize)}")
+                    return@launch
+                }
+                val drvFile = upRes.getOrThrow()
+                val publishResult: Result<Unit> = cloudV4Repo.publishDriveVideo(
+                    videoId = videoId,
+                    title = title,
+                    description = description,
+                    previewText = previewText,
+                    priceKgs = priceKgs,
+                    driveFileId = drvFile.id,
+                    driveOwnerEmail = userEmail,
+                    fileSizeBytes = drvFile.sizeBytes.takeIf { it > 0L } ?: uploadedSize,
+                    durationSec = 0,
+                    coverThumbBase64 = coverThumb,
+                    language = language,
+                    isAdultContent = isAdult,
+                    videoFormat = safeFormat,
+                    uploadedByName = authorName
                 )
 
                 if (publishResult.isSuccess) {
                     _toastMessage.value = currentExtended().studioPublishedToast
                 } else {
-                    _toastMessage.value = formatUploadError(publishResult.exceptionOrNull() ?: Exception("Upload error"), uploadedSize)
+                    reportUploadError("[SAVE] ${formatUploadError(publishResult.exceptionOrNull() ?: Exception("Firestore save error"), uploadedSize)}")
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                _toastMessage.value = formatUploadError(t)
+                reportUploadError(formatUploadError(t))
             } finally {
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
@@ -2806,8 +2828,11 @@ class AppViewModel(
             )
             _isUploadingMedia.value = false
             _mediaUploadProgress.value = null
-            _toastMessage.value = if (res.isSuccess) currentExtended().studioPublishedToast
-            else formatUploadError(res.exceptionOrNull() ?: Exception("Drive PDF error"))
+            if (res.isSuccess) {
+                _toastMessage.value = currentExtended().studioPublishedToast
+            } else {
+                reportUploadError(formatUploadError(res.exceptionOrNull() ?: Exception("Drive PDF error")))
+            }
         }
     }
 
@@ -2826,6 +2851,7 @@ class AppViewModel(
         viewModelScope.launch {
             _isUploadingMedia.value = true
             _mediaUploadProgress.value = 0.4f
+            _mediaUploadError.value = null
             val coverThumb = coverImageUri?.let { cloudinaryRepo.createTinyImageThumbBase64(it) }.orEmpty()
             val videoId = "drvvid_${UUID.randomUUID().toString().replace("-", "").take(12)}"
             val res = cloudV4Repo.publishDriveVideo(
@@ -2846,8 +2872,11 @@ class AppViewModel(
             )
             _isUploadingMedia.value = false
             _mediaUploadProgress.value = null
-            _toastMessage.value = if (res.isSuccess) currentExtended().studioPublishedToast
-            else formatUploadError(res.exceptionOrNull() ?: Exception("Drive video error"))
+            if (res.isSuccess) {
+                _toastMessage.value = currentExtended().studioPublishedToast
+            } else {
+                reportUploadError(formatUploadError(res.exceptionOrNull() ?: Exception("Drive video error")))
+            }
         }
     }
 
@@ -2867,6 +2896,7 @@ class AppViewModel(
             _isUploadingMedia.value = true
             _mediaUploadProgress.value = 0f
             _mediaUploadStatusText.value = null
+            _mediaUploadError.value = null
             try {
                 val coverThumb = coverImageUri?.let {
                     runCatching { cloudinaryRepo.createTinyImageThumbBase64(it) }.getOrDefault("")
@@ -2879,7 +2909,7 @@ class AppViewModel(
                 if (finalDriveId.isBlank() && audioUri != null) {
                     val token = ensureDriveToken(forceRefresh = false)
                     if (token.isNullOrBlank()) {
-                        _toastMessage.value = "Биринчи Настройкадан Google Дискти туташтырыңыз."
+                        reportUploadError("Биринчи Настройкадан Google Дискти туташтырыңыз.")
                         return@launch
                     }
                     _mediaUploadStatusText.value = "Жүктөө башталууда..."
@@ -2909,13 +2939,13 @@ class AppViewModel(
                         finalSize = drvFile.sizeBytes.takeIf { it > 0L } ?: maxOf(knownSize, 0L)
                         finalUrl = GoogleDriveRepository.buildDownloadUrl(finalDriveId)
                     } else {
-                        _toastMessage.value = formatUploadError(up.exceptionOrNull() ?: Exception("Drive audio error"))
+                        reportUploadError(formatUploadError(up.exceptionOrNull() ?: Exception("Drive audio error")))
                         return@launch
                     }
                 }
 
                 if (finalUrl.isBlank() && finalDriveId.isBlank()) {
-                    _toastMessage.value = currentExtended().studioUploadFailed
+                    reportUploadError(currentExtended().studioUploadFailed)
                     return@launch
                 }
 
@@ -2936,12 +2966,15 @@ class AppViewModel(
                     isAdultContent = isAdult,
                     uploadedByName = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
                 )
-                _toastMessage.value = if (res.isSuccess) currentExtended().studioPublishedToast
-                else formatUploadError(res.exceptionOrNull() ?: Exception("Audio publish error"))
+                if (res.isSuccess) {
+                    _toastMessage.value = currentExtended().studioPublishedToast
+                } else {
+                    reportUploadError(formatUploadError(res.exceptionOrNull() ?: Exception("Audio publish error")))
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                _toastMessage.value = formatUploadError(t)
+                reportUploadError(formatUploadError(t))
             } finally {
                 _isUploadingMedia.value = false
                 _mediaUploadProgress.value = null
