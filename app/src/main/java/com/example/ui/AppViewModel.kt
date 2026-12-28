@@ -116,6 +116,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 
 data class MainUiState(
@@ -1387,18 +1388,18 @@ class AppViewModel(
         val totalGb = totalBytes / 1_073_741_824.0
         val base = if (totalGb >= 1.0) {
             val doneGb = (totalBytes * clamped) / 1_073_741_824.0
-            "$pct% • %.2f / %.2f GB".format(doneGb, totalGb)
+            "$pct% • ${"%.2f".format(Locale.US, doneGb)} / ${"%.2f".format(Locale.US, totalGb)} GB"
         } else {
             val totalMb = totalBytes / 1_048_576.0
             val doneMb = (totalBytes * clamped) / 1_048_576.0
             if (totalMb >= 10.0) {
                 "$pct% • ${doneMb.toInt()} / ${totalMb.toInt()} MB"
             } else {
-                "$pct% • %.1f / %.1f MB".format(doneMb, totalMb)
+                "$pct% • ${"%.1f".format(Locale.US, doneMb)} / ${"%.1f".format(Locale.US, totalMb)} MB"
             }
         }
         val speedMb = speedBytesPerSec / 1_048_576.0
-        return if (speedMb >= 0.1) "$base • %.1f MB/s".format(speedMb) else base
+        return if (speedMb >= 0.1) "$base • ${"%.1f".format(Locale.US, speedMb)} MB/s" else base
     }
 
     private fun resolvedDriveFolderId(target: DriveFolderTarget? = null): String? {
