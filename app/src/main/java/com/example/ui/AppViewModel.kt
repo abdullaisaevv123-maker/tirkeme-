@@ -3209,6 +3209,14 @@ class AppViewModel(
         _isTimerOpen.value = false
     }
 
+    fun minimizeTimer() {
+        _isTimerOpen.value = false
+    }
+
+    fun reopenTimer() {
+        _isTimerOpen.value = true
+    }
+
     fun selectTimerStep(stepIndex: Int) {
         stopTimerJob()
         val safeIdx = stepIndex.coerceIn(0, ProgramContent.EXERCISES.lastIndex)

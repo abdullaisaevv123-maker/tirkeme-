@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Replay
@@ -86,6 +87,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -907,16 +909,36 @@ private fun IntervalExerciseTimerScreen(
 ) {
     BackHandler(onBack = onClose)
     val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
     val view = LocalView.current
     val s = LocalAppStrings.current
     val steps = remember(exercise) {
         exercise.steps.ifEmpty { listOf(com.example.data.TimerStepSpec(exercise.title, 60)) }
     }
 
-    var currentIdx by remember(exercise.id) { mutableIntStateOf(0) }
-    var secLeft by remember(exercise.id) { mutableIntStateOf(steps[0].durationSec.coerceAtLeast(1)) }
-    var isRunning by remember(exercise.id) { mutableStateOf(true) }
-    var isFinished by remember(exercise.id) { mutableStateOf(false) }
+    val controllerSnap by com.example.data.ActiveTimerController.state.collectAsStateWithLifecycle()
+    val isMineActive = controllerSnap.isActive &&
+        controllerSnap.isCustomInterval &&
+        controllerSnap.customExerciseId == exercise.id
+
+    LaunchedEffect(exercise.id) {
+        if (!isMineActive) {
+            com.example.data.ActiveTimerController.startCustomInterval(
+                context = context,
+                exerciseId = exercise.id,
+                title = exercise.title,
+                steps = steps,
+                startIndex = 0
+            )
+        }
+    }
+
+    var currentIdx by remember(exercise.id) { mutableIntStateOf(if (isMineActive) controllerSnap.stepIndex else 0) }
+    var secLeft by remember(exercise.id) {
+        mutableIntStateOf(if (isMineActive) controllerSnap.secondsLeft else steps[0].durationSec.coerceAtLeast(1))
+    }
+    var isRunning by remember(exercise.id) { mutableStateOf(if (isMineActive) controllerSnap.isRunning else true) }
+    var isFinished by remember(exercise.id) { mutableStateOf(if (isMineActive) controllerSnap.isCompleted else false) }
     var soundOn by remember { mutableStateOf(soundEnabledDefault) }
     var vibOn by remember { mutableStateOf(vibrationEnabledDefault) }
 
@@ -924,6 +946,30 @@ private fun IntervalExerciseTimerScreen(
     val totalStepSec = currentStep.durationSec.coerceAtLeast(1)
     val progress = ((totalStepSec - secLeft).toFloat() / totalStepSec.toFloat()).coerceIn(0f, 1f)
     val animProgress by animateFloatAsState(targetValue = progress, label = "timerArc")
+
+    // Mirror controller state live so PiP & notification button taps immediately reflect on this screen
+    LaunchedEffect(
+        isMineActive,
+        controllerSnap.stepIndex,
+        controllerSnap.secondsLeft,
+        controllerSnap.isRunning,
+        controllerSnap.isCompleted
+    ) {
+        if (isMineActive) {
+            val prevSec = secLeft
+            val prevIdx = currentIdx
+            currentIdx = controllerSnap.stepIndex.coerceIn(0, steps.lastIndex)
+            secLeft = controllerSnap.secondsLeft
+            isRunning = controllerSnap.isRunning
+            isFinished = controllerSnap.isCompleted
+            if (isRunning && secLeft != prevSec && secLeft in 1..3) {
+                // Cue handled gently on UI
+            }
+            if (isRunning && currentIdx != prevIdx) {
+                // Step advanced
+            }
+        }
+    }
 
     DisposableEffect(isRunning, isFinished) {
         view.keepScreenOn = isRunning && !isFinished
@@ -955,26 +1001,16 @@ private fun IntervalExerciseTimerScreen(
         }
     }
 
-    LaunchedEffect(isRunning, currentIdx, isFinished) {
-        if (!isRunning || isFinished) return@LaunchedEffect
-        while (isRunning && !isFinished) {
-            delay(1000L)
-            if (secLeft > 1) {
-                secLeft -= 1
-                if (secLeft in 1..3) cue(finalCue = false)
-            } else {
-                if (currentIdx < steps.lastIndex) {
-                    cue(finalCue = false)
-                    currentIdx += 1
-                    secLeft = steps[currentIdx].durationSec.coerceAtLeast(1)
-                } else {
-                    cue(finalCue = true)
-                    secLeft = 0
-                    isRunning = false
-                    isFinished = true
-                    onCompleted(steps.sumOf { it.durationSec.coerceAtLeast(1) }, steps.size)
-                }
+    // Wire completion callback + cues once while screen is alive
+    DisposableEffect(exercise.id) {
+        com.example.data.ActiveTimerController.onCustomCompleted = { completedId, totalSec, stepsCount ->
+            if (completedId == exercise.id) {
+                cue(finalCue = true)
+                onCompleted(totalSec, stepsCount)
             }
+        }
+        onDispose {
+            // Keep timer ticking in background MiniTimerBar / PiP / Notification!
         }
     }
 
@@ -988,6 +1024,16 @@ private fun IntervalExerciseTimerScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { (activity as? com.example.MainActivity)?.enterTimerPip() },
+                        modifier = Modifier.testTag("interval_timer_pip_btn")
+                    ) {
+                        Icon(
+                            Icons.Outlined.PictureInPictureAlt,
+                            contentDescription = "Мини-терезе",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     IconButton(onClick = { soundOn = !soundOn }) {
                         Icon(if (soundOn) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff, contentDescription = null)
                     }
@@ -1149,12 +1195,14 @@ private fun IntervalExerciseTimerScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             FilledIconButton(
                                 onClick = {
-                                    if (currentIdx > 0) {
-                                        currentIdx -= 1
-                                        secLeft = steps[currentIdx].durationSec.coerceAtLeast(1)
-                                    } else {
-                                        secLeft = steps[0].durationSec.coerceAtLeast(1)
-                                    }
+                                    val prevIdx = (currentIdx - 1).coerceAtLeast(0)
+                                    com.example.data.ActiveTimerController.startCustomInterval(
+                                        context = context,
+                                        exerciseId = exercise.id,
+                                        title = exercise.title,
+                                        steps = steps,
+                                        startIndex = prevIdx
+                                    )
                                 },
                                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                                 modifier = Modifier.size(56.dp)
@@ -1167,7 +1215,12 @@ private fun IntervalExerciseTimerScreen(
 
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             FilledIconButton(
-                                onClick = { isRunning = !isRunning },
+                                onClick = {
+                                    com.example.data.ActiveTimerController.handleAction(
+                                        context,
+                                        com.example.data.ActiveTimerController.ACTION_TOGGLE
+                                    )
+                                },
                                 modifier = Modifier.size(82.dp).testTag("timer_play_pause_big")
                             ) {
                                 Icon(
@@ -1188,10 +1241,13 @@ private fun IntervalExerciseTimerScreen(
                             FilledIconButton(
                                 onClick = {
                                     if (currentIdx < steps.lastIndex) {
-                                        currentIdx += 1
-                                        secLeft = steps[currentIdx].durationSec.coerceAtLeast(1)
+                                        com.example.data.ActiveTimerController.handleAction(
+                                            context,
+                                            com.example.data.ActiveTimerController.ACTION_NEXT
+                                        )
                                     } else {
                                         cue(finalCue = true)
+                                        com.example.data.ActiveTimerController.dismiss(context)
                                         isRunning = false
                                         isFinished = true
                                         onCompleted(steps.sumOf { it.durationSec.coerceAtLeast(1) }, steps.size)
@@ -1209,9 +1265,13 @@ private fun IntervalExerciseTimerScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             FilledIconButton(
                                 onClick = {
-                                    isRunning = false
-                                    currentIdx = 0
-                                    secLeft = steps[0].durationSec.coerceAtLeast(1)
+                                    com.example.data.ActiveTimerController.startCustomInterval(
+                                        context = context,
+                                        exerciseId = exercise.id,
+                                        title = exercise.title,
+                                        steps = steps,
+                                        startIndex = 0
+                                    )
                                 },
                                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                                 modifier = Modifier.size(56.dp).testTag("timer_restart_btn")

@@ -1,10 +1,20 @@
 package com.example
 
 import android.app.Application
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,8 +35,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.ActiveTimerController
 import com.example.data.AppLanguage
 import com.example.data.FirebaseSafety
+import com.example.data.FloatingTimerSnapshot
+import com.example.ui.components.PipMiniTimerCard
 import com.example.data.LocalAppStrings
 import com.example.data.LocalExtendedStrings
 import com.example.data.LocalNewsStrings
@@ -56,6 +69,15 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val sharedReceiptUriState = mutableStateOf<Uri?>(null)
+    private val isInPipModeState = mutableStateOf(false)
+
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action ?: return
+            ActiveTimerController.handleAction(this@MainActivity, action)
+            updatePipParamsIfSupported(ActiveTimerController.state.value)
+        }
+    }
 
     private fun extractSharedImageUri(intent: Intent?): Uri? {
         if (intent?.action != Intent.ACTION_SEND) return null
@@ -71,10 +93,111 @@ class MainActivity : ComponentActivity() {
         return uri?.takeIf { it.scheme.equals("content", ignoreCase = true) }
     }
 
+    fun enterTimerPip() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            val snap = ActiveTimerController.state.value
+            if (!snap.isActive) return
+            runCatching {
+                enterPictureInPictureMode(buildPipParams(snap))
+            }
+        }
+    }
+
+    private fun buildPipParams(snapshot: FloatingTimerSnapshot): PictureInPictureParams {
+        val actions = ArrayList<RemoteAction>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val restartIntent = PendingIntent.getBroadcast(
+                this,
+                201,
+                Intent(ActiveTimerController.ACTION_RESTART).setPackage(packageName),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            actions.add(
+                RemoteAction(
+                    Icon.createWithResource(this, R.drawable.ic_timer_restart),
+                    "Кайра",
+                    "Кайра баштоо",
+                    restartIntent
+                )
+            )
+            val toggleIntent = PendingIntent.getBroadcast(
+                this,
+                202,
+                Intent(ActiveTimerController.ACTION_TOGGLE).setPackage(packageName),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            actions.add(
+                RemoteAction(
+                    Icon.createWithResource(
+                        this,
+                        if (snapshot.isRunning) R.drawable.ic_timer_pause else R.drawable.ic_timer_play
+                    ),
+                    if (snapshot.isRunning) "Пауза" else "Старт",
+                    if (snapshot.isRunning) "Токтотуу" else "Улантуу",
+                    toggleIntent
+                )
+            )
+            val nextIntent = PendingIntent.getBroadcast(
+                this,
+                203,
+                Intent(ActiveTimerController.ACTION_NEXT).setPackage(packageName),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            actions.add(
+                RemoteAction(
+                    Icon.createWithResource(this, R.drawable.ic_timer_next),
+                    "Алдыга",
+                    "Кийинки кадам",
+                    nextIntent
+                )
+            )
+        }
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 7))
+            .setActions(actions)
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setAutoEnterEnabled(snapshot.isActive && snapshot.isRunning)
+                }
+            }
+            .build()
+    }
+
+    private fun updatePipParamsIfSupported(snapshot: FloatingTimerSnapshot) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            runCatching { setPictureInPictureParams(buildPipParams(snapshot)) }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val snap = ActiveTimerController.state.value
+        if (snap.isActive && snap.isRunning && !isInPipModeState.value) {
+            enterTimerPip()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipModeState.value = isInPictureInPictureMode
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         extractSharedImageUri(intent)?.let { sharedReceiptUriState.value = it }
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(pipActionReceiver) }
+        super.onDestroy()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,6 +205,19 @@ class MainActivity : ComponentActivity() {
         runCatching { enableEdgeToEdge() }
         runCatching { FirebaseSafety.ensureInitialized(applicationContext) }
         extractSharedImageUri(intent)?.let { sharedReceiptUriState.value = it }
+
+        val filter = IntentFilter().apply {
+            addAction(ActiveTimerController.ACTION_RESTART)
+            addAction(ActiveTimerController.ACTION_TOGGLE)
+            addAction(ActiveTimerController.ACTION_NEXT)
+            addAction(ActiveTimerController.ACTION_CLOSE)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(pipActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(pipActionReceiver, filter)
+        }
 
         setContent {
             val context = LocalContext.current
@@ -99,6 +235,19 @@ class MainActivity : ComponentActivity() {
             }
             var skipAutoSignIn by remember { mutableStateOf(false) }
             val incomingSharedReceiptUri by sharedReceiptUriState
+            val isInPipMode by isInPipModeState
+            val floatingTimer by ActiveTimerController.state.collectAsStateWithLifecycle()
+
+            LaunchedEffect(floatingTimer.isActive, floatingTimer.isRunning) {
+                updatePipParamsIfSupported(floatingTimer)
+            }
+
+            if (isInPipMode && floatingTimer.isActive) {
+                MashyguuTheme(themeMode = localPrefs.themeMode) {
+                    PipMiniTimerCard(snapshot = floatingTimer)
+                }
+                return@setContent
+            }
 
             DisposableEffect(firebaseAuth) {
                 if (firebaseAuth == null) {
@@ -250,7 +399,8 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     incomingSharedReceiptUri = incomingSharedReceiptUri,
-                                    onConsumeSharedReceiptUri = { sharedReceiptUriState.value = null }
+                                    onConsumeSharedReceiptUri = { sharedReceiptUriState.value = null },
+                                    onRequestEnterPip = { enterTimerPip() }
                                 )
                             }
                         }

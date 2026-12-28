@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -40,17 +41,20 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.ActiveTimerController
 import com.example.data.AppTab
 import com.example.data.BookLibraryThemes
 import com.example.data.LibrarySubTab
 import com.example.data.LocalV2Strings
 import com.example.data.LocalizedContent
+import com.example.data.ProgramContent
 import com.example.data.PurchaseItem
 import com.example.data.TopUpStatus
 import com.example.data.UploadContentType
 import com.example.data.VideoFormat
 import com.example.ui.components.FloatingNavBar
 import com.example.ui.components.GuideDetailSheet
+import com.example.ui.components.MiniTimerBar
 import com.example.ui.components.PurchasePaywallSheet
 import com.example.ui.components.WalletTopUpSheet
 import com.example.ui.screens.AdminStudioScreen
@@ -80,10 +84,12 @@ fun MashyguuApp(
     onClearAppPassword: () -> Unit = {},
     onSetupOptionalAccountSecurity: (birthDate: String, optionalPassword: String) -> Unit = { _, _ -> },
     incomingSharedReceiptUri: Uri? = null,
-    onConsumeSharedReceiptUri: () -> Unit = {}
+    onConsumeSharedReceiptUri: () -> Unit = {},
+    onRequestEnterPip: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val timerState by viewModel.timerState.collectAsStateWithLifecycle()
+    val floatingTimer by ActiveTimerController.state.collectAsStateWithLifecycle()
     val adminInitialVideoFormat by viewModel.adminStudioInitialVideoFormat.collectAsStateWithLifecycle()
     val allExerciseTimers by viewModel.exerciseTimers.collectAsStateWithLifecycle()
     val myExerciseLogs by viewModel.exerciseLogs.collectAsStateWithLifecycle()
@@ -184,6 +190,73 @@ fun MashyguuApp(
 
     val lang = uiState.prefs.language
     val isAdult = isAdmin || uiState.prefs.isAdult
+
+    // Keep ActiveTimerController synchronized with built-in Workout/Breathing timer
+    DisposableEffect(viewModel) {
+        ActiveTimerController.onBuiltInAction = { action ->
+            when (action) {
+                ActiveTimerController.ACTION_TOGGLE -> viewModel.toggleTimerRunning()
+                ActiveTimerController.ACTION_RESTART -> viewModel.resetTimer()
+                ActiveTimerController.ACTION_NEXT -> {
+                    val cur = viewModel.timerState.value
+                    if (!cur.isBreathingMode) {
+                        val nextIdx = (cur.activeStepIndex + 1) % ProgramContent.EXERCISES.size
+                        viewModel.selectTimerStep(nextIdx)
+                        if (!viewModel.timerState.value.isRunning) viewModel.toggleTimerRunning()
+                    }
+                }
+                ActiveTimerController.ACTION_CLOSE -> viewModel.closeTimer()
+            }
+        }
+        onDispose {
+            ActiveTimerController.onBuiltInAction = null
+        }
+    }
+
+    LaunchedEffect(
+        uiState.isTimerOpen,
+        timerState.isRunning,
+        timerState.secondsLeft,
+        timerState.activeStepIndex,
+        timerState.sessionCompleted,
+        timerState.isBreathingMode,
+        timerState.breathingPhase,
+        timerState.breathingSecondsLeft,
+        lang
+    ) {
+        if (uiState.isTimerOpen || (timerState.isRunning && !floatingTimer.isCustomInterval)) {
+            val exercisesList = LocalizedContent.exercises(lang)
+            val ex = exercisesList[timerState.activeStepIndex.coerceIn(0, exercisesList.lastIndex)]
+            if (timerState.isBreathingMode) {
+                val (bLabel, _) = LocalizedContent.breathingLabel(timerState.breathingPhase, lang)
+                ActiveTimerController.startOrUpdateBuiltIn(
+                    context = context,
+                    title = bLabel,
+                    stepTitle = "Дем алуу",
+                    stepIndex = timerState.breathingCycleCount,
+                    stepCount = 1,
+                    secondsLeft = timerState.breathingSecondsLeft,
+                    totalSeconds = timerState.breathingPhase.durationSec.coerceAtLeast(1),
+                    isRunning = timerState.isRunning,
+                    isCompleted = false,
+                    isBreathing = true
+                )
+            } else {
+                ActiveTimerController.startOrUpdateBuiltIn(
+                    context = context,
+                    title = "Көнүгүү",
+                    stepTitle = ex.title,
+                    stepIndex = timerState.activeStepIndex,
+                    stepCount = exercisesList.size,
+                    secondsLeft = timerState.secondsLeft,
+                    totalSeconds = timerState.totalSeconds.coerceAtLeast(1),
+                    isRunning = timerState.isRunning,
+                    isCompleted = timerState.sessionCompleted,
+                    isBreathing = false
+                )
+            }
+        }
+    }
     val purchasedIds = remember(uiState.purchases) { uiState.purchasedKeys }
     val pendingTopUpCount = remember(uiState.topUpRequests) {
         uiState.topUpRequests.count { it.status == TopUpStatus.PENDING }
@@ -359,7 +432,12 @@ fun MashyguuApp(
                     onReset = { viewModel.resetTimer() },
                     onToggleAutoChain = { viewModel.toggleAutoChain() },
                     onLogCompleted = { viewModel.logCompletedSession() },
-                    onClose = { viewModel.closeTimer() }
+                    onClose = {
+                        viewModel.closeTimer()
+                        ActiveTimerController.dismiss(context)
+                    },
+                    onMinimize = { viewModel.minimizeTimer() },
+                    onEnterPip = onRequestEnterPip
                 )
             }
 
@@ -761,6 +839,39 @@ fun MashyguuApp(
                             chatBadgeCount = chatBadgeTotal,
                             onSelectTab = navigateToTab,
                             modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
+
+                    // Persistent compact bottom Mini-Timer Bar inside the app
+                    if (floatingTimer.isActive && !uiState.isTimerOpen && !isFullScreenOverlay) {
+                        MiniTimerBar(
+                            snapshot = floatingTimer,
+                            onOpenFull = {
+                                if (!floatingTimer.isCustomInterval) {
+                                    viewModel.reopenTimer()
+                                } else {
+                                    viewModel.selectTab(AppTab.LIBRARY)
+                                }
+                            },
+                            onToggleRunning = {
+                                ActiveTimerController.handleAction(context, ActiveTimerController.ACTION_TOGGLE)
+                            },
+                            onRestart = {
+                                ActiveTimerController.handleAction(context, ActiveTimerController.ACTION_RESTART)
+                            },
+                            onNext = {
+                                ActiveTimerController.handleAction(context, ActiveTimerController.ACTION_NEXT)
+                            },
+                            onEnterPip = onRequestEnterPip,
+                            onClose = {
+                                if (!floatingTimer.isCustomInterval) viewModel.closeTimer()
+                                ActiveTimerController.dismiss(context)
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(horizontal = 12.dp)
+                                .padding(bottom = if (hideBottomNav) 12.dp else 82.dp)
                         )
                     }
                 }

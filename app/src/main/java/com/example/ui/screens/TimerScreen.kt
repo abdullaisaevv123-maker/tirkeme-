@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SkipNext
@@ -76,9 +77,11 @@ fun TimerScreen(
     onReset: () -> Unit,
     onToggleAutoChain: () -> Unit,
     onLogCompleted: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onMinimize: () -> Unit = onClose,
+    onEnterPip: () -> Unit = {}
 ) {
-    BackHandler { onClose() }
+    BackHandler { onMinimize() }
     val s = LocalAppStrings.current
     val exercises = remember(language) { LocalizedContent.exercises(language) }
 
@@ -124,15 +127,35 @@ fun TimerScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                ) {
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier.testTag("timer_close_button")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
                     ) {
-                        Icon(Icons.Outlined.Close, contentDescription = s.close)
+                        IconButton(
+                            onClick = {
+                                onMinimize()
+                                onEnterPip()
+                            },
+                            modifier = Modifier.testTag("timer_pip_button")
+                        ) {
+                            Icon(
+                                Icons.Outlined.PictureInPictureAlt,
+                                contentDescription = "Мини-терезе",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                    ) {
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier.testTag("timer_close_button")
+                        ) {
+                            Icon(Icons.Outlined.Close, contentDescription = s.close)
+                        }
                     }
                 }
             }
