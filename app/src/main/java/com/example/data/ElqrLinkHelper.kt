@@ -98,7 +98,8 @@ object ElqrLinkHelper {
     fun buildPaymentDeepLinks(
         rawDecodedQr: String,
         targetBankName: String,
-        amountKgs: Int
+        amountKgs: Int,
+        orderCode: String = ""
     ): List<String> {
         val clean = rawDecodedQr.trim()
         if (clean.isEmpty()) return emptyList()
@@ -122,8 +123,21 @@ object ElqrLinkHelper {
         val targetPrefix = bankDeepLinkPrefix(targetBankName)
         val universalPrefix = "https://pay.payqr.kg/#"
 
-        // Try safely injecting amount into Tag 54 using the bank QR's OWN verified checksum algorithm
-        val withAmount = if (amountKgs > 0) injectAmountIfChecksumVerified(payload, amountKgs) else null
+        val safeOrderCode = sanitizeOrderCode(orderCode)
+
+        // Try safely injecting amount + order code (Tag 62/08 purpose) when checksum algorithm is verified
+        val withAmountAndCode = if (amountKgs > 0 && safeOrderCode.isNotEmpty()) {
+            injectAmountIfChecksumVerified(payload, amountKgs, safeOrderCode)
+        } else null
+        if (withAmountAndCode != null) {
+            results.add(targetPrefix + withAmountAndCode)
+            if (targetPrefix != universalPrefix) {
+                results.add(universalPrefix + withAmountAndCode)
+            }
+        }
+
+        // Amount-only fallback in case a strict bank rejects Tag 62 mutation
+        val withAmount = if (amountKgs > 0) injectAmountIfChecksumVerified(payload, amountKgs, "") else null
         if (withAmount != null) {
             results.add(targetPrefix + withAmount)
             if (targetPrefix != universalPrefix) {
@@ -145,7 +159,19 @@ object ElqrLinkHelper {
         return results.toList()
     }
 
-    private fun injectAmountIfChecksumVerified(payload: String, amountKgs: Int): String? {
+    private fun sanitizeOrderCode(raw: String): String {
+        return raw.trim()
+            .removePrefix("#")
+            .uppercase()
+            .filter { it in 'A'..'Z' || it in '0'..'9' || it == '-' }
+            .take(25)
+    }
+
+    private fun injectAmountIfChecksumVerified(
+        payload: String,
+        amountKgs: Int,
+        orderCode: String
+    ): String? {
         val fields = parseTlv(payload) ?: return null
         val origChecksumEntry = fields.lastOrNull { it.first == "63" } ?: return null
         val origChecksum = origChecksumEntry.second.uppercase()
@@ -177,6 +203,7 @@ object ElqrLinkHelper {
 
         val updatedFields = mutableListOf<Pair<String, String>>()
         var inserted54 = false
+        var inserted62 = orderCode.isEmpty()
         for ((tag, value) in fields) {
             if (tag == "63") continue
             if (tag == "01" && value == "11") {
@@ -185,17 +212,35 @@ object ElqrLinkHelper {
             } else if (tag == "54") {
                 updatedFields.add("54" to amountValue)
                 inserted54 = true
+            } else if (tag == "62" && orderCode.isNotEmpty()) {
+                val updated62 = upsertPurposeInTag62(value, orderCode)
+                if (updated62 != null && updated62.length <= 99) {
+                    updatedFields.add("62" to updated62)
+                    inserted62 = true
+                } else {
+                    updatedFields.add(tag to value)
+                    inserted62 = true
+                }
             } else {
                 val tagNum = tag.toIntOrNull()
                 if (!inserted54 && tagNum != null && tagNum > 54) {
                     updatedFields.add("54" to amountValue)
                     inserted54 = true
                 }
+                if (!inserted62 && tagNum != null && tagNum > 62) {
+                    val tag62Val = "08%02d%s".format(orderCode.length, orderCode)
+                    updatedFields.add("62" to tag62Val)
+                    inserted62 = true
+                }
                 updatedFields.add(tag to value)
             }
         }
         if (!inserted54) {
             updatedFields.add("54" to amountValue)
+        }
+        if (!inserted62 && orderCode.isNotEmpty()) {
+            val tag62Val = "08%02d%s".format(orderCode.length, orderCode)
+            updatedFields.add("62" to tag62Val)
         }
 
         val sb = StringBuilder()
@@ -215,6 +260,31 @@ object ElqrLinkHelper {
         }
 
         return newBodyWith6304 + newChecksum
+    }
+
+    private fun upsertPurposeInTag62(existingValue: String, orderCode: String): String? {
+        val subFields = parseTlv(existingValue) ?: return null
+        val updated = mutableListOf<Pair<String, String>>()
+        var replaced = false
+        for ((subTag, subVal) in subFields) {
+            if (subTag == "08") {
+                val combined = if (subVal.contains(orderCode)) subVal else orderCode
+                updated.add("08" to combined.take(25))
+                replaced = true
+            } else {
+                updated.add(subTag to subVal)
+            }
+        }
+        if (!replaced) {
+            updated.add("08" to orderCode.take(25))
+        }
+        val sb = StringBuilder()
+        for ((subTag, subVal) in updated) {
+            sb.append(subTag)
+            sb.append("%02d".format(subVal.length))
+            sb.append(subVal)
+        }
+        return sb.toString()
     }
 
     private fun parseTlv(data: String): List<Pair<String, String>>? {

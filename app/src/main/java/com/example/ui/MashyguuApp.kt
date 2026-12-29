@@ -456,8 +456,8 @@ fun MashyguuApp(
                     onSendMessage = { viewModel.sendUserSupportMessage(it) },
                     onSendPhoto = { viewModel.sendUserSupportPhoto(it) },
                     onSendVoice = { b64, dur -> viewModel.sendUserSupportVoice(b64, dur) },
-                    onSubmitTopUpReceipt = { bank, amount, uri ->
-                        viewModel.submitDynamicTopUpRequest(bank, amount, "", uri, "")
+                    onSubmitTopUpReceipt = { bank, amount, uri, note ->
+                        viewModel.submitDynamicTopUpRequest(bank, amount, "", uri, note)
                     },
                     onBack = { viewModel.closeSupportChat() }
                 )

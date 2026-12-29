@@ -77,6 +77,18 @@ import com.example.data.SupportMessageRole
 import com.example.data.SupportThreadItem
 import android.net.Uri
 import androidx.compose.foundation.clickable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ui.components.BankLogoBadge
 import com.example.ui.components.ChatImagePreviewDialog
 import com.example.ui.components.ChatMediaInputButtons
 import com.example.ui.components.ChatPendingPhotoBar
@@ -85,6 +97,7 @@ import com.example.ui.components.ChatTopUpStep
 import com.example.ui.components.PillBadge
 import com.example.ui.components.SupportTopUpFlowBubbles
 import com.example.ui.components.VoiceMessageBubblePlayer
+import com.example.ui.components.generateTopUpOrderCode
 import com.example.ui.components.openBankAppDirectly
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -106,7 +119,7 @@ fun SupportChatScreen(
     onSendMessage: (String) -> Unit,
     onSendPhoto: (Uri) -> Unit = {},
     onSendVoice: (audioBase64: String, durationSec: Int) -> Unit = { _, _ -> },
-    onSubmitTopUpReceipt: (bank: PaymentBankItem?, amountKgs: Int, receiptUri: Uri) -> Unit = { _, _, _ -> },
+    onSubmitTopUpReceipt: (bank: PaymentBankItem?, amountKgs: Int, receiptUri: Uri, note: String) -> Unit = { _, _, _, _ -> },
     onBack: () -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -121,12 +134,54 @@ fun SupportChatScreen(
     var previewImageB64 by remember { mutableStateOf<String?>(null) }
     var flowState by remember { mutableStateOf(ChatTopUpFlowState()) }
     var isOpeningBank by remember { mutableStateOf(false) }
+    var awaitingBankReturn by remember { mutableStateOf(false) }
+    var bankLaunchedAtMillis by remember { mutableLongStateOf(0L) }
+    var showReturnReceiptDialog by remember { mutableStateOf(false) }
     val bankLaunchScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val returnReceiptPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            showReturnReceiptDialog = false
+            val codeNote = if (flowState.orderCode.isNotBlank()) "Код: #${flowState.orderCode}" else ""
+            onSubmitTopUpReceipt(flowState.selectedBank, flowState.amountKgs, uri, codeNote)
+        }
+    }
+
+    val currentAwaitingReturn by rememberUpdatedState(awaitingBankReturn)
+    val currentLaunchedAt by rememberUpdatedState(bankLaunchedAtMillis)
+    val currentFlowState by rememberUpdatedState(flowState)
+    val currentWaitingAdmin by rememberUpdatedState(isWaitingForAdmin)
+    val currentHasPending by rememberUpdatedState(hasPendingTopUp)
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && currentAwaitingReturn) {
+                val elapsed = System.currentTimeMillis() - currentLaunchedAt
+                if (elapsed >= 1200L) {
+                    awaitingBankReturn = false
+                    if (currentFlowState.step == ChatTopUpStep.WAIT_RECEIPT &&
+                        currentFlowState.selectedBank != null &&
+                        !currentWaitingAdmin &&
+                        !currentHasPending
+                    ) {
+                        showReturnReceiptDialog = true
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     BackHandler {
         if (flowState.step != ChatTopUpStep.IDLE && !isSubmittingTopUp) {
             flowState = ChatTopUpFlowState()
+            awaitingBankReturn = false
+            showReturnReceiptDialog = false
             draft = ""
         } else {
             onBack()
@@ -136,6 +191,8 @@ fun SupportChatScreen(
     LaunchedEffect(isWaitingForAdmin) {
         if (isWaitingForAdmin) {
             flowState = ChatTopUpFlowState()
+            awaitingBankReturn = false
+            showReturnReceiptDialog = false
             pendingPhotoUri = null
             draft = ""
         }
@@ -244,7 +301,8 @@ fun SupportChatScreen(
                                 onConfirmSend = {
                                     pendingPhotoUri = null
                                     if (flowState.step == ChatTopUpStep.WAIT_RECEIPT) {
-                                        onSubmitTopUpReceipt(flowState.selectedBank, flowState.amountKgs, uri)
+                                        val codeNote = if (flowState.orderCode.isNotBlank()) "Код: #${flowState.orderCode}" else ""
+                                        onSubmitTopUpReceipt(flowState.selectedBank, flowState.amountKgs, uri, codeNote)
                                     } else {
                                         onSendPhoto(uri)
                                     }
@@ -499,21 +557,41 @@ fun SupportChatScreen(
                                 onSelectBank = { bank ->
                                     if (isOpeningBank) return@SupportTopUpFlowBubbles
                                     val amt = flowState.amountKgs
-                                    flowState = flowState.copy(step = ChatTopUpStep.WAIT_RECEIPT, selectedBank = bank)
+                                    val orderCode = generateTopUpOrderCode()
+                                    flowState = flowState.copy(
+                                        step = ChatTopUpStep.WAIT_RECEIPT,
+                                        selectedBank = bank,
+                                        orderCode = orderCode
+                                    )
+                                    awaitingBankReturn = true
+                                    bankLaunchedAtMillis = System.currentTimeMillis()
+                                    showReturnReceiptDialog = false
+                                    if (!isWaitingForAdmin) {
+                                        onSendMessage(v4.chatFlowIntentNote(orderCode, bank.name, amt))
+                                    }
                                     bankLaunchScope.launch {
                                         isOpeningBank = true
                                         try {
-                                            openBankAppDirectly(context = context, bank = bank, amountKgs = amt)
+                                            openBankAppDirectly(
+                                                context = context,
+                                                bank = bank,
+                                                amountKgs = amt,
+                                                orderCode = orderCode
+                                            )
                                         } finally {
                                             isOpeningBank = false
                                         }
                                     }
                                 },
                                 onSubmitReceiptUri = { uri ->
-                                    onSubmitTopUpReceipt(flowState.selectedBank, flowState.amountKgs, uri)
+                                    showReturnReceiptDialog = false
+                                    val codeNote = if (flowState.orderCode.isNotBlank()) "Код: #${flowState.orderCode}" else ""
+                                    onSubmitTopUpReceipt(flowState.selectedBank, flowState.amountKgs, uri, codeNote)
                                 },
                                 onCancelFlow = {
                                     flowState = ChatTopUpFlowState()
+                                    awaitingBankReturn = false
+                                    showReturnReceiptDialog = false
                                     draft = ""
                                 }
                             )
@@ -522,6 +600,72 @@ fun SupportChatScreen(
                 }
             }
         }
+    }
+
+    if (showReturnReceiptDialog && flowState.step == ChatTopUpStep.WAIT_RECEIPT && flowState.selectedBank != null && !isWaitingForAdmin && !hasPendingTopUp) {
+        val bank = flowState.selectedBank!!
+        AlertDialog(
+            onDismissRequest = { showReturnReceiptDialog = false },
+            icon = { BankLogoBadge(bankName = bank.name, size = 44.dp) },
+            title = {
+                Text(
+                    text = v4.returnReceiptTitle,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = v4.returnReceiptBody(bank.name, flowState.amountKgs, flowState.orderCode),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (flowState.orderCode.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = v4.chatFlowOrderCodeLabel(flowState.orderCode),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        returnReceiptPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    enabled = !isSubmittingTopUp,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("return_attach_receipt_btn")
+                ) {
+                    Text(v4.returnReceiptAttachBtn, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showReturnReceiptDialog = false },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("return_later_btn")
+                ) {
+                    Text(v4.returnReceiptLaterBtn)
+                }
+            }
+        )
     }
 
     previewImageB64?.let { b64 ->

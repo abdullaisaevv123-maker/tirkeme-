@@ -51,8 +51,11 @@ enum class ChatTopUpStep {
 data class ChatTopUpFlowState(
     val step: ChatTopUpStep = ChatTopUpStep.IDLE,
     val amountKgs: Int = 0,
-    val selectedBank: PaymentBankItem? = null
+    val selectedBank: PaymentBankItem? = null,
+    val orderCode: String = ""
 )
+
+fun generateTopUpOrderCode(): String = "CM-%04d".format((1000..9999).random())
 
 private val QUICK_AMOUNTS_KGS = listOf(100, 200, 500, 1000)
 
@@ -180,12 +183,13 @@ fun SupportTopUpFlowBubbles(
             }
         }
 
-        // Step 3: Minimal receipt upload button after jumping directly into the bank app
+        // Step 3: Minimal receipt upload button + unique reference code after jumping directly into the bank app
         if (flowState.step == ChatTopUpStep.WAIT_RECEIPT && flowState.selectedBank != null) {
             val bank = flowState.selectedBank
+            val codeSuffix = if (flowState.orderCode.isNotBlank()) " • #${flowState.orderCode}" else ""
             GuidedUserBubble(
                 roleLabel = sp.supportRoleUser,
-                text = "${bank.name} • ${flowState.amountKgs} ${w.walletCurrency}"
+                text = "${bank.name} • ${flowState.amountKgs} ${w.walletCurrency}$codeSuffix"
             )
             GuidedPromptBubble(roleLabel = sp.supportRoleAdmin) {
                 Text(
@@ -193,6 +197,21 @@ fun SupportTopUpFlowBubbles(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
+                if (flowState.orderCode.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = v4.chatFlowOrderCodeLabel(flowState.orderCode),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
                 Button(
                     onClick = {
                         receiptPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))

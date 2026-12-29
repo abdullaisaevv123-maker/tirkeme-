@@ -405,7 +405,8 @@ internal fun resolveBankPackageName(bankName: String): String? {
 internal suspend fun openBankAppDirectly(
     context: Context,
     bank: PaymentBankItem,
-    amountKgs: Int
+    amountKgs: Int,
+    orderCode: String = ""
 ) {
     if (amountKgs > 0) {
         copyBankAccountQuietly(context, amountKgs.toString())
@@ -422,7 +423,8 @@ internal suspend fun openBankAppDirectly(
         val deepLinks = ElqrLinkHelper.buildPaymentDeepLinks(
             rawDecodedQr = rawQr,
             targetBankName = bank.name,
-            amountKgs = amountKgs
+            amountKgs = amountKgs,
+            orderCode = orderCode
         )
         // First pass: try launching strictly inside the chosen bank app package
         if (pkg != null) {
