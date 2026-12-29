@@ -155,6 +155,7 @@ dependencies {
     implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.media3.datasource.okhttp)
     implementation(libs.androidx.media3.database)
+    implementation(libs.zxing.core)
     // implementation(libs.play.services.location)
     // implementation(libs.retrofit)
     testImplementation(libs.androidx.compose.ui.test.junit4)

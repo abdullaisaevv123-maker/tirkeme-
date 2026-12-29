@@ -86,6 +86,8 @@ import com.example.ui.components.PillBadge
 import com.example.ui.components.SupportTopUpFlowBubbles
 import com.example.ui.components.VoiceMessageBubblePlayer
 import com.example.ui.components.openBankAppDirectly
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -118,6 +120,8 @@ fun SupportChatScreen(
     var pendingPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var previewImageB64 by remember { mutableStateOf<String?>(null) }
     var flowState by remember { mutableStateOf(ChatTopUpFlowState()) }
+    var isOpeningBank by remember { mutableStateOf(false) }
+    val bankLaunchScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
     BackHandler {
@@ -493,9 +497,17 @@ fun SupportChatScreen(
                                     draft = ""
                                 },
                                 onSelectBank = { bank ->
+                                    if (isOpeningBank) return@SupportTopUpFlowBubbles
                                     val amt = flowState.amountKgs
                                     flowState = flowState.copy(step = ChatTopUpStep.WAIT_RECEIPT, selectedBank = bank)
-                                    openBankAppDirectly(context = context, bank = bank, amountKgs = amt)
+                                    bankLaunchScope.launch {
+                                        isOpeningBank = true
+                                        try {
+                                            openBankAppDirectly(context = context, bank = bank, amountKgs = amt)
+                                        } finally {
+                                            isOpeningBank = false
+                                        }
+                                    }
                                 },
                                 onSubmitReceiptUri = { uri ->
                                     onSubmitTopUpReceipt(flowState.selectedBank, flowState.amountKgs, uri)

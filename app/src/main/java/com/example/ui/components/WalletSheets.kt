@@ -6,12 +6,17 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Base64
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.example.data.ElqrLinkHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import androidx.compose.foundation.Image
@@ -392,10 +397,12 @@ internal fun resolveBankPackageName(bankName: String): String? {
 }
 
 /**
- * Jumps straight into the chosen Kyrgyz bank app without showing any intermediate QR / copy / share screen.
- * Copies the chosen amount quietly to the clipboard so the user can paste it immediately inside the bank app.
+ * Decodes the real ELQR payment payload from the chosen bank's uploaded QR image,
+ * safely injects the chosen amount (matching the original QR's verified checksum),
+ * and opens the selected bank app directly on its QR payment confirmation screen.
+ * Falls back cleanly to direct QR image handoff (ACTION_SEND) or plain app launch.
  */
-internal fun openBankAppDirectly(
+internal suspend fun openBankAppDirectly(
     context: Context,
     bank: PaymentBankItem,
     amountKgs: Int
@@ -409,6 +416,63 @@ internal fun openBankAppDirectly(
     val pkg = resolveBankPackageName(bank.name)
     val pm = context.packageManager
 
+    // 1. Decode real ELQR deep link from bank's QR image and launch straight to QR payment screen
+    val rawQr = ElqrLinkHelper.decodeBankQrPayload(bank)
+    if (!rawQr.isNullOrBlank()) {
+        val deepLinks = ElqrLinkHelper.buildPaymentDeepLinks(
+            rawDecodedQr = rawQr,
+            targetBankName = bank.name,
+            amountKgs = amountKgs
+        )
+        // First pass: try launching strictly inside the chosen bank app package
+        if (pkg != null) {
+            for (link in deepLinks) {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
+                    setPackage(pkg)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (intent.resolveActivity(pm) != null &&
+                    runCatching { context.startActivity(intent) }.isSuccess
+                ) {
+                    return
+                }
+            }
+        }
+        // Second pass: try Android App Link / universal ELQR router (e.g. app.mbank.kg / pay.payqr.kg)
+        for (link in deepLinks) {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(intent) }.isSuccess) {
+                return
+            }
+        }
+    }
+
+    // 2. Fallback: hand the QR image directly into the bank app via ACTION_SEND (if bank supports gallery QR scan sharing)
+    if (pkg != null && bank.qrThumbBase64.isNotBlank()) {
+        val qrBitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val clean = if (bank.qrThumbBase64.contains(',')) bank.qrThumbBase64.substringAfter(',') else bank.qrThumbBase64
+                val bytes = Base64.decode(clean, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+        }
+        if (qrBitmap != null) {
+            val qrUri = withContext(Dispatchers.IO) { writeShareableQrPng(context, qrBitmap) }
+            qrBitmap.recycle()
+            if (qrUri != null) {
+                val shareIntent = buildQrShareIntent(qrUri, targetPackage = pkg)
+                if (shareIntent.resolveActivity(pm) != null &&
+                    runCatching { context.startActivity(shareIntent) }.isSuccess
+                ) {
+                    return
+                }
+            }
+        }
+    }
+
+    // 3. Final fallback: launch the bank app directly (or Play Store if uninstalled) with an honest explanation
     if (pkg != null) {
         val launchIntent = pm.getLaunchIntentForPackage(pkg)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -416,17 +480,15 @@ internal fun openBankAppDirectly(
         if (launchIntent != null) {
             val started = runCatching { context.startActivity(launchIntent) }.isSuccess
             if (started) {
-                if (amountKgs > 0) {
-                    Toast.makeText(
-                        context,
-                        "${bank.name} ачылды • Сумма: $amountKgs сом көчүрүлдү",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                val msg = if (rawQr.isNullOrBlank()) {
+                    "QR шилтемеси окулган жок (админ даана ELQR сүрөтүн жүктөсүн). Сумма: $amountKgs сом көчүрүлдү"
+                } else {
+                    "${bank.name} ачылды • Сумма: $amountKgs сом көчүрүлдү"
                 }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                 return
             }
         }
-        // Bank not installed — open its store page cleanly
         val storeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
