@@ -1,10 +1,12 @@
 package com.example.ui.screens
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -12,6 +14,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -23,7 +26,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,10 +33,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -42,7 +45,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.BrightnessLow
 import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Refresh
@@ -55,15 +63,20 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -75,15 +88,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -126,14 +144,47 @@ private sealed class PageLoadState {
     data object Error : PageLoadState()
 }
 
+private enum class BookEyeCareMode(val code: String) {
+    DAY("day"),
+    SEPIA("sepia"),
+    NIGHT("night");
+
+    companion object {
+        fun fromCode(code: String?): BookEyeCareMode = entries.firstOrNull { it.code == code } ?: DAY
+    }
+}
+
+private fun eyeCareColorFilter(mode: BookEyeCareMode): ColorFilter? = when (mode) {
+    BookEyeCareMode.DAY -> null
+    BookEyeCareMode.SEPIA -> ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                0.96f, 0f, 0f, 0f, 6f,
+                0f, 0.90f, 0f, 0f, 2f,
+                0f, 0f, 0.78f, 0f, -8f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    )
+    BookEyeCareMode.NIGHT -> ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                -0.86f, 0f, 0f, 0f, 232f,
+                0f, -0.86f, 0f, 0f, 232f,
+                0f, 0f, -0.82f, 0f, 224f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    )
+}
+
 /**
- * 3D Page-Turn Book Reader:
+ * Modern 3D Page-Turn Book Reader:
  * - Realistic 3D book page-turn rotation around spine with subtle depth shadow
- * - In-memory LRU bitmap cache (8 pages) + beyondViewportPageCount = 2 for silky flipping
- * - Single-tap toggles clean fullscreen reading vs. HUD chrome
- * - Clickable page pill opens editable page-number jump dialog
- * - Right-edge vertical side scrollbar rail for fast chapter/page scrubbing
- * - Double-tap & pinch-to-zoom on each page + Paywall gate after free preview pages
+ * - Eye-care reading modes (Day / Sepia / Night dark invert) + comfort dimmer slider
+ * - Automatic last-page resume & reading progress % bar persisted locally per book
+ * - Persistent bookmarks with quick jump sheet + right-edge vertical scrollbar rail
+ * - Keep-screen-on while reading + Double-tap & pinch-to-zoom + Paywall gate
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -150,7 +201,15 @@ fun PagedBookReaderScreen(
     val v2 = LocalV2Strings.current
     val v3 = LocalV3Strings.current
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
+    val prefs = remember(context) { context.getSharedPreferences("chempion_reader_prefs", Context.MODE_PRIVATE) }
+
+    // Keep screen comfortably awake while reading
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
 
     // One-time cleanup of legacy cache files
     LaunchedEffect(Unit) {
@@ -168,21 +227,76 @@ fun PagedBookReaderScreen(
     }
     val totalPages = maxOf(book.pageCount, sortedPages.size).coerceAtLeast(1)
     val freeLimit = book.freePreviewPages.coerceAtLeast(0)
-    val pagerState = rememberPagerState(pageCount = { totalPages })
+
+    val savedStartPage = remember(book.id, totalPages) {
+        prefs.getInt("last_page_${book.id}", 0).coerceIn(0, totalPages - 1)
+    }
+    val pagerState = rememberPagerState(initialPage = savedStartPage, pageCount = { totalPages })
+
+    var eyeMode by remember { mutableStateOf(BookEyeCareMode.fromCode(prefs.getString("eye_mode", "day"))) }
+    var dimmerAlpha by remember { mutableFloatStateOf(prefs.getFloat("dimmer_alpha", 0f).coerceIn(0f, 0.55f)) }
+    var bookmarks by remember(book.id) {
+        mutableStateOf(
+            prefs.getStringSet("bookmarks_${book.id}", emptySet())
+                ?.mapNotNull { it.toIntOrNull() }
+                ?.toSet()
+                .orEmpty()
+        )
+    }
 
     var isCurrentPageZoomed by remember(book.id) { mutableStateOf(false) }
     var showControls by remember(book.id) { mutableStateOf(true) }
     var showJumpDialog by remember { mutableStateOf(false) }
+    var showBookmarksSheet by remember { mutableStateOf(false) }
+    var showDimmerPanel by remember { mutableStateOf(false) }
     var isDraggingRail by remember { mutableStateOf(false) }
+
+    val pageFilter = remember(eyeMode) { eyeCareColorFilter(eyeMode) }
+    val readerBg = when (eyeMode) {
+        BookEyeCareMode.DAY -> Color(0xFFECEAE4)
+        BookEyeCareMode.SEPIA -> Color(0xFFEBDDC0)
+        BookEyeCareMode.NIGHT -> Color(0xFF0E1211)
+    }
+    val pageSurfaceBg = when (eyeMode) {
+        BookEyeCareMode.DAY -> Color.White
+        BookEyeCareMode.SEPIA -> Color(0xFFF6ECD5)
+        BookEyeCareMode.NIGHT -> Color(0xFF171C1B)
+    }
+    val hudContainerColor = when (eyeMode) {
+        BookEyeCareMode.DAY -> MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+        BookEyeCareMode.SEPIA -> Color(0xFFF2E6CD).copy(alpha = 0.95f)
+        BookEyeCareMode.NIGHT -> Color(0xFF1A2120).copy(alpha = 0.95f)
+    }
+    val hudContentColor = when (eyeMode) {
+        BookEyeCareMode.NIGHT -> Color(0xFFE8ECEB)
+        else -> Color(0xFF18201E)
+    }
 
     LaunchedEffect(pagerState.currentPage) {
         isCurrentPageZoomed = false
+        prefs.edit().putInt("last_page_${book.id}", pagerState.currentPage).apply()
     }
+
+    fun toggleBookmark(pageIdx: Int) {
+        val next = if (bookmarks.contains(pageIdx)) bookmarks - pageIdx else bookmarks + pageIdx
+        bookmarks = next
+        prefs.edit().putStringSet("bookmarks_${book.id}", next.map { it.toString() }.toSet()).apply()
+    }
+
+    val readPercent = (((pagerState.currentPage + 1).toFloat() / totalPages.toFloat()) * 100f)
+        .roundToInt()
+        .coerceIn(0, 100)
+    val animatedProgress by animateFloatAsState(
+        targetValue = (pagerState.currentPage + 1).toFloat() / totalPages.toFloat(),
+        label = "bookReadProgress"
+    )
+    val isCurrentBookmarked = bookmarks.contains(pagerState.currentPage)
+    val lang = book.language
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .background(readerBg)
     ) {
         if (sortedPages.isEmpty()) {
             Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -274,7 +388,7 @@ fun PagedBookReaderScreen(
                 userScrollEnabled = !isCurrentPageZoomed,
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                    .background(readerBg)
             ) { pageIdx ->
                 val pageOffset = (pagerState.currentPage - pageIdx) + pagerState.currentPageOffsetFraction
                 val absOffset = abs(pageOffset).coerceIn(0f, 1f)
@@ -285,18 +399,17 @@ fun PagedBookReaderScreen(
                         .fillMaxSize()
                         .graphicsLayer {
                             cameraDistance = 14f * density
-                            // Hinge around the left spine for the outgoing page, right edge for incoming
                             transformOrigin = TransformOrigin(
                                 pivotFractionX = if (pageOffset >= 0f) 0f else 1f,
                                 pivotFractionY = 0.5f
                             )
-                            rotationY = (-pageOffset * 62f).coerceIn(-62f, 62f)
-                            val sc = 1f - absOffset * 0.08f
+                            rotationY = (-pageOffset * 58f).coerceIn(-58f, 58f)
+                            val sc = 1f - absOffset * 0.07f
                             scaleX = sc
                             scaleY = sc
-                            alpha = (1f - absOffset * 0.28f).coerceIn(0.65f, 1f)
+                            alpha = (1f - absOffset * 0.25f).coerceIn(0.68f, 1f)
                         }
-                        .background(MaterialTheme.colorScheme.surface)
+                        .background(pageSurfaceBg)
                 ) {
                     if (isLockedPage) {
                         Box(
@@ -371,7 +484,11 @@ fun PagedBookReaderScreen(
                             cacheKey = "${book.id}_$pageIdx",
                             url = pageUrl,
                             pageLabel = v2.bookPageCounter(pageIdx + 1, totalPages),
-                            onSingleTap = { showControls = !showControls },
+                            colorFilter = pageFilter,
+                            onSingleTap = {
+                                showControls = !showControls
+                                if (!showControls) showDimmerPanel = false
+                            },
                             onZoomChanged = { zoomed ->
                                 if (pagerState.currentPage == pageIdx) {
                                     isCurrentPageZoomed = zoomed
@@ -405,6 +522,28 @@ fun PagedBookReaderScreen(
                 }
             }
 
+            // Comfort dimmer overlay (software eye-protection without WRITE_SETTINGS permission)
+            if (dimmerAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = dimmerAlpha))
+                )
+            }
+
+            // Thin persistent progress hairline at the very top when chrome is hidden
+            if (!showControls) {
+                LinearProgressIndicator(
+                    progress = { animatedProgress },
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                    trackColor = Color.Transparent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .align(Alignment.TopCenter)
+                )
+            }
+
             // Overlay TopAppBar (toggled cleanly on single tap)
             AnimatedVisibility(
                 visible = showControls,
@@ -413,7 +552,7 @@ fun PagedBookReaderScreen(
                 modifier = Modifier.align(Alignment.TopCenter)
             ) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    color = hudContainerColor,
                     shadowElevation = 4.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -424,19 +563,20 @@ fun PagedBookReaderScreen(
                                     text = book.title,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
+                                    color = hudContentColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = v2.bookPageCounter(pagerState.currentPage + 1, totalPages),
+                                    text = "${v2.bookPageCounter(pagerState.currentPage + 1, totalPages)} • $readPercent%",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = hudContentColor.copy(alpha = 0.7f)
                                 )
                             }
                         },
                         navigationIcon = {
                             IconButton(onClick = onBack, modifier = Modifier.testTag("paged_reader_back")) {
-                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.back)
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.back, tint = hudContentColor)
                             }
                         },
                         actions = {
@@ -445,7 +585,27 @@ fun PagedBookReaderScreen(
                                     text = v2.bookFreePagesBadge(freeLimit),
                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(end = 12.dp)
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { toggleBookmark(pagerState.currentPage) },
+                                modifier = Modifier.testTag("paged_reader_bookmark_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (isCurrentBookmarked) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                                    contentDescription = s.bookmark,
+                                    tint = if (isCurrentBookmarked) MaterialTheme.colorScheme.primary else hudContentColor
+                                )
+                            }
+                            IconButton(
+                                onClick = { showBookmarksSheet = true },
+                                modifier = Modifier.testTag("paged_reader_bookmarks_list")
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Bookmarks,
+                                    contentDescription = s.pdfBookmarksTitle,
+                                    tint = hudContentColor
                                 )
                             }
                         },
@@ -456,14 +616,14 @@ fun PagedBookReaderScreen(
                 }
             }
 
-            // Right-edge Vertical Side Scrollbar Rail (replaces bottom scroll bar)
+            // Right-edge Vertical Side Scrollbar Rail
             AnimatedVisibility(
                 visible = showControls && totalPages > 1 && !isCurrentPageZoomed,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(top = 84.dp, bottom = 76.dp, end = 6.dp)
+                    .padding(top = 92.dp, bottom = 148.dp, end = 6.dp)
             ) {
                 VerticalPageScrollRail(
                     currentPage = pagerState.currentPage,
@@ -477,7 +637,7 @@ fun PagedBookReaderScreen(
                 )
             }
 
-            // Sleek clickable page counter pill (tapping opens editable page-number jump dialog!)
+            // Modern Floating Reader HUD Dock (progress %, Jump pill, Eye-Care Theme Swatches, Dimmer)
             AnimatedVisibility(
                 visible = showControls || isDraggingRail,
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
@@ -485,34 +645,248 @@ fun PagedBookReaderScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 14.dp)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.88f),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .clickable { showJumpDialog = true }
-                        .testTag("paged_reader_jump_pill")
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    AnimatedVisibility(visible = showDimmerPanel) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = hudContainerColor,
+                            shadowElevation = 6.dp,
+                            border = BorderStroke(1.dp, hudContentColor.copy(alpha = 0.08f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.BrightnessLow,
+                                    contentDescription = null,
+                                    tint = hudContentColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Slider(
+                                    value = dimmerAlpha,
+                                    onValueChange = { v ->
+                                        dimmerAlpha = v
+                                        prefs.edit().putFloat("dimmer_alpha", v).apply()
+                                    },
+                                    valueRange = 0f..0.55f,
+                                    modifier = Modifier.weight(1f).testTag("paged_reader_dimmer_slider")
+                                )
+                                Text(
+                                    text = "${((1f - dimmerAlpha) * 100).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = hudContentColor
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = hudContainerColor,
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(1.dp, hudContentColor.copy(alpha = 0.08f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "${pagerState.currentPage + 1} / $totalPages",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.inverseOnSurface
-                        )
-                        Text(
-                            text = "• Бетке өтүү",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.82f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LinearProgressIndicator(
+                                progress = { animatedProgress },
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = hudContentColor.copy(alpha = 0.14f),
+                                strokeCap = StrokeCap.Round,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .clickable { showJumpDialog = true }
+                                        .testTag("paged_reader_jump_pill")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "${pagerState.currentPage + 1} / $totalPages",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Text(
+                                            text = "• $readPercent%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    EyeCareSwatchButton(
+                                        label = when (lang) {
+                                            AppLanguage.RU -> "Д"
+                                            AppLanguage.UZ -> "K"
+                                            AppLanguage.KY -> "А"
+                                        },
+                                        swatchColor = Color.White,
+                                        textColor = Color(0xFF18201E),
+                                        selected = eyeMode == BookEyeCareMode.DAY,
+                                        onClick = {
+                                            eyeMode = BookEyeCareMode.DAY
+                                            prefs.edit().putString("eye_mode", "day").apply()
+                                        },
+                                        testTag = "reader_theme_day"
+                                    )
+                                    EyeCareSwatchButton(
+                                        label = when (lang) {
+                                            AppLanguage.RU -> "С"
+                                            AppLanguage.UZ -> "S"
+                                            AppLanguage.KY -> "С"
+                                        },
+                                        swatchColor = Color(0xFFF3E2C1),
+                                        textColor = Color(0xFF3E2E14),
+                                        selected = eyeMode == BookEyeCareMode.SEPIA,
+                                        onClick = {
+                                            eyeMode = BookEyeCareMode.SEPIA
+                                            prefs.edit().putString("eye_mode", "sepia").apply()
+                                        },
+                                        testTag = "reader_theme_sepia"
+                                    )
+                                    EyeCareSwatchButton(
+                                        label = when (lang) {
+                                            AppLanguage.RU -> "Н"
+                                            AppLanguage.UZ -> "T"
+                                            AppLanguage.KY -> "Т"
+                                        },
+                                        swatchColor = Color(0xFF1A2120),
+                                        textColor = Color(0xFFE8ECEB),
+                                        selected = eyeMode == BookEyeCareMode.NIGHT,
+                                        onClick = {
+                                            eyeMode = BookEyeCareMode.NIGHT
+                                            prefs.edit().putString("eye_mode", "night").apply()
+                                        },
+                                        testTag = "reader_theme_night"
+                                    )
+                                    IconButton(
+                                        onClick = { showDimmerPanel = !showDimmerPanel },
+                                        modifier = Modifier.testTag("paged_reader_dimmer_btn")
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.BrightnessLow,
+                                            contentDescription = "Жарык",
+                                            tint = if (showDimmerPanel || dimmerAlpha > 0.01f) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else hudContentColor
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showBookmarksSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val sortedMarks = remember(bookmarks) { bookmarks.sorted() }
+        ModalBottomSheet(
+            onDismissRequest = { showBookmarksSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(s.pdfBookmarksTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = { showBookmarksSheet = false }) {
+                        Icon(Icons.Outlined.Close, contentDescription = s.close)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (sortedMarks.isEmpty()) {
+                    Text(
+                        s.pdfNoBookmarks,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 18.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(sortedMarks, key = { it }) { pageIdx ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showBookmarksSheet = false
+                                        scope.launch { pagerState.scrollToPage(pageIdx.coerceIn(0, totalPages - 1)) }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        v2.bookPageCounter(pageIdx + 1, totalPages),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    IconButton(onClick = { toggleBookmark(pageIdx) }) {
+                                        Icon(
+                                            Icons.Outlined.Bookmark,
+                                            contentDescription = s.bookmarkRemove,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -522,7 +896,6 @@ fun PagedBookReaderScreen(
     if (showJumpDialog) {
         var pageInput by remember { mutableStateOf((pagerState.currentPage + 1).toString()) }
         var errText by remember { mutableStateOf<String?>(null) }
-        val lang = book.language
         AlertDialog(
             onDismissRequest = { showJumpDialog = false },
             title = {
@@ -578,7 +951,7 @@ fun PagedBookReaderScreen(
                             errText = "1–$totalPages"
                         }
                     },
-                    modifier = Modifier.testTag("paged_reader_jump_confirm")
+                    modifier = Modifier.height(48.dp).testTag("paged_reader_jump_confirm")
                 ) {
                     Text(
                         when (lang) {
@@ -590,9 +963,51 @@ fun PagedBookReaderScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showJumpDialog = false }) { Text(s.cancel) }
+                TextButton(
+                    onClick = { showJumpDialog = false },
+                    modifier = Modifier.height(48.dp)
+                ) { Text(s.cancel) }
             }
         )
+    }
+}
+
+@Composable
+private fun EyeCareSwatchButton(
+    label: String,
+    swatchColor: Color,
+    textColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(swatchColor)
+                .border(
+                    width = if (selected) 2.5.dp else 1.dp,
+                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Gray.copy(alpha = 0.45f),
+                    shape = CircleShape
+                )
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = textColor
+            )
+        }
     }
 }
 
@@ -672,6 +1087,7 @@ private fun PagedRemoteImage(
     cacheKey: String,
     url: String,
     pageLabel: String,
+    colorFilter: ColorFilter? = null,
     onSingleTap: () -> Unit,
     onZoomChanged: (Boolean) -> Unit
 ) {
@@ -826,6 +1242,7 @@ private fun PagedRemoteImage(
                         bitmap = st.bitmap.asImageBitmap(),
                         contentDescription = pageLabel,
                         contentScale = ContentScale.Fit,
+                        colorFilter = colorFilter,
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {

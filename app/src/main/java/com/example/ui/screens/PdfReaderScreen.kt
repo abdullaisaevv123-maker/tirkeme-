@@ -73,13 +73,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.draw.clip
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -109,6 +116,12 @@ fun PdfReaderScreen(
     val s = LocalAppStrings.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val view = LocalView.current
+
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
 
     var bookMode by remember { mutableStateOf(true) }
     var showChrome by remember { mutableStateOf(true) }
@@ -128,6 +141,36 @@ fun PdfReaderScreen(
         ReaderThemeMode.SEPIA -> SepiaBackground
         ReaderThemeMode.DARK -> DarkBackground
     }
+    val pageSurfaceBg = when (readerTheme) {
+        ReaderThemeMode.LIGHT -> Color.White
+        ReaderThemeMode.SEPIA -> Color(0xFFF6ECD5)
+        ReaderThemeMode.DARK -> Color(0xFF171C1B)
+    }
+    val pdfColorFilter = remember(readerTheme) {
+        when (readerTheme) {
+            ReaderThemeMode.LIGHT -> null
+            ReaderThemeMode.SEPIA -> ColorFilter.colorMatrix(
+                ColorMatrix(
+                    floatArrayOf(
+                        0.96f, 0f, 0f, 0f, 6f,
+                        0f, 0.90f, 0f, 0f, 2f,
+                        0f, 0f, 0.78f, 0f, -8f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+            ReaderThemeMode.DARK -> ColorFilter.colorMatrix(
+                ColorMatrix(
+                    floatArrayOf(
+                        -0.86f, 0f, 0f, 0f, 232f,
+                        0f, -0.86f, 0f, 0f, 232f,
+                        0f, 0f, -0.82f, 0f, 224f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        }
+    }
     val chromeBg = when (readerTheme) {
         ReaderThemeMode.LIGHT -> LightBackground.copy(alpha = 0.96f)
         ReaderThemeMode.SEPIA -> Color(0xFFEDE2CC).copy(alpha = 0.96f)
@@ -137,6 +180,7 @@ fun PdfReaderScreen(
         ReaderThemeMode.DARK -> Color(0xFFECEFE9)
         else -> Color(0xFF1A2421)
     }
+    val readPercent = (((currentPageIndex + 1).toFloat() / safeTotal.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
 
     // Track horizontal book pager page changes
     LaunchedEffect(bookMode, pagerState) {
@@ -229,8 +273,8 @@ fun PdfReaderScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Surface(
-                        color = Color.White,
-                        shape = RoundedCornerShape(6.dp),
+                        color = pageSurfaceBg,
+                        shape = RoundedCornerShape(10.dp),
                         shadowElevation = 8.dp,
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -240,6 +284,7 @@ fun PdfReaderScreen(
                                 pageIndex = pageIndex,
                                 targetWidthPx = targetWidthPx,
                                 allowHorizontalSwipe = true,
+                                colorFilter = pdfColorFilter,
                                 renderPage = renderPage,
                                 onTap = { showChrome = !showChrome }
                             )
@@ -272,8 +317,8 @@ fun PdfReaderScreen(
             ) {
                 items(count = safeTotal, key = { "${pdf.id}_v_$it" }) { pageIndex ->
                     Surface(
-                        color = Color.White,
-                        shape = RoundedCornerShape(6.dp),
+                        color = pageSurfaceBg,
+                        shape = RoundedCornerShape(10.dp),
                         shadowElevation = 4.dp,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -284,6 +329,7 @@ fun PdfReaderScreen(
                             pageIndex = pageIndex,
                             targetWidthPx = targetWidthPx,
                             allowHorizontalSwipe = false,
+                            colorFilter = pdfColorFilter,
                             renderPage = renderPage,
                             onTap = { showChrome = !showChrome }
                         )
@@ -398,7 +444,7 @@ fun PdfReaderScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = s.pdfPageIndicator(currentPageIndex + 1, safeTotal),
+                            text = "${s.pdfPageIndicator(currentPageIndex + 1, safeTotal)} • $readPercent%",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = chromeFg
@@ -409,6 +455,17 @@ fun PdfReaderScreen(
                             color = chromeFg.copy(alpha = 0.65f)
                         )
                     }
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { ((currentPageIndex + 1).toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f) },
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = chromeFg.copy(alpha = 0.14f),
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                    )
                     if (safeTotal > 1) {
                         Slider(
                             value = currentPageIndex.toFloat(),
@@ -517,6 +574,7 @@ private fun PdfPageView(
     pageIndex: Int,
     targetWidthPx: Int,
     allowHorizontalSwipe: Boolean,
+    colorFilter: ColorFilter? = null,
     renderPage: suspend (Int, Int) -> Bitmap?,
     onTap: () -> Unit
 ) {
@@ -579,6 +637,7 @@ private fun PdfPageView(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = "Page ${pageIndex + 1}",
                 contentScale = ContentScale.Fit,
+                colorFilter = colorFilter,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {

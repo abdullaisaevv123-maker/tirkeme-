@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
 import android.app.Activity
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioManager
 import android.net.Uri
 import android.util.Base64
 import android.view.LayoutInflater
@@ -11,9 +13,23 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.material.icons.outlined.Brightness6
+import androidx.compose.material.icons.outlined.FastForward
+import androidx.compose.material.icons.outlined.FastRewind
+import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -271,8 +287,10 @@ fun LibraryHubScreen(
         val likes = videoLikesMap[video.id].orEmpty()
         LongVideoPlayerScreen(
             video = video,
-            currentUserId = currentUserId,
+            upNextVideos = longVideos.filter { it.id != video.id },
             isAdmin = isAdmin,
+            purchasedIds = purchasedIds,
+            currentUserId = currentUserId,
             isLiked = currentUserId.isNotBlank() && likes.contains(currentUserId),
             likeCount = likes.size,
             comments = activeComments,
@@ -282,6 +300,11 @@ fun LibraryHubScreen(
             onToggleLike = { onToggleVideoLike(video.id) },
             onPostComment = { text -> onPostVideoComment(video.id, text) },
             onDeleteComment = { comment -> onDeleteVideoComment(video.id, comment) },
+            onSelectVideo = { next ->
+                val unlocked = isAdmin || next.priceKgs == 0 ||
+                    purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.VIDEO, next.id))
+                if (unlocked) playingVideo = next else onLockedVideoClick(next)
+            },
             onBack = {
                 playingVideo = null
                 onClearInitialLongVideo()
@@ -817,6 +840,13 @@ private fun LongVideosListContent(
                 val thumb by rememberBase64Bitmap(video.coverThumbBase64)
                 val cached = remember(video.id) { isVideoCached(video.id) }
                 val hasCoverUrl = video.coverImageUrl.isNotBlank()
+                val context = LocalContext.current
+                val watchFraction = remember(video.id) {
+                    val prefs = context.getSharedPreferences("chempion_video_prefs", Context.MODE_PRIVATE)
+                    val pos = prefs.getLong("pos_${video.id}", 0L)
+                    val dur = prefs.getLong("dur_${video.id}", 0L)
+                    if (dur > 0L && pos > 3_000L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+                }
 
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -891,6 +921,24 @@ private fun LongVideosListContent(
                                         contentDescription = v3.longVideoWatchBtn,
                                         tint = Color(0xFF111827),
                                         modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+
+                            // Subtle watched-progress bar at the bottom edge of thumbnail
+                            if (watchFraction > 0.02f) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .fillMaxWidth()
+                                        .height(3.5.dp)
+                                        .background(Color.Black.copy(alpha = 0.45f))
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(watchFraction)
+                                            .height(3.5.dp)
+                                            .background(MaterialTheme.colorScheme.primary)
                                     )
                                 }
                             }
@@ -980,6 +1028,8 @@ private fun LongVideosListContent(
 @Composable
 private fun LongVideoPlayerScreen(
     video: SharedVideoItem,
+    upNextVideos: List<SharedVideoItem> = emptyList(),
+    purchasedIds: Set<String> = emptySet(),
     currentUserId: String,
     isAdmin: Boolean,
     isLiked: Boolean,
@@ -991,12 +1041,17 @@ private fun LongVideoPlayerScreen(
     onToggleLike: () -> Unit,
     onPostComment: (String) -> Unit,
     onDeleteComment: (VideoCommentItem) -> Unit,
+    onSelectVideo: (SharedVideoItem) -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val s = LocalAppStrings.current
+    val w = LocalWalletStrings.current
+    val videoPrefs = remember(context) { context.getSharedPreferences("chempion_video_prefs", Context.MODE_PRIVATE) }
+    val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
+
     var cachedFile by remember(video.id) { mutableStateOf<File?>(null) }
     var directStreamUrl by remember(video.id) { mutableStateOf<String?>(null) }
     var fallbackToCache by remember(video.id) { mutableStateOf(false) }
@@ -1006,6 +1061,19 @@ private fun LongVideoPlayerScreen(
     var errorMsg by remember(video.id) { mutableStateOf<String?>(null) }
     var showComments by remember { mutableStateOf(false) }
     var isFullscreen by remember(video.id) { mutableStateOf(false) }
+
+    val savedResumeMs = remember(video.id) { videoPrefs.getLong("pos_${video.id}", 0L) }
+    val savedDurationMs = remember(video.id) { videoPrefs.getLong("dur_${video.id}", 0L) }
+    var appliedResume by remember(video.id) { mutableStateOf(false) }
+    var showResumeHint by remember(video.id) {
+        mutableStateOf(savedResumeMs > 5_000L && (savedDurationMs <= 0L || savedResumeMs < (savedDurationMs * 0.94f).toLong()))
+    }
+
+    var seekIndicatorText by remember { mutableStateOf<String?>(null) }
+    var isSpeedBoostActive by remember { mutableStateOf(false) }
+    var gestureHudLabel by remember { mutableStateOf<String?>(null) }
+    var gestureHudFraction by remember { mutableFloatStateOf(0f) }
+    var gestureHudIsBrightness by remember { mutableStateOf(false) }
 
     BackHandler {
         if (isFullscreen) {
@@ -1075,10 +1143,50 @@ private fun LongVideoPlayerScreen(
         exoPlayer.playWhenReady = true
     }
 
+    // Periodically persist playback position for instant auto-resume across sessions
+    LaunchedEffect(exoPlayer, video.id, firstFrameRendered) {
+        if (!firstFrameRendered) return@LaunchedEffect
+        while (true) {
+            val dur = exoPlayer.duration
+            val pos = exoPlayer.currentPosition
+            if (dur > 0L && pos > 0L) {
+                videoPrefs.edit()
+                    .putLong("pos_${video.id}", pos)
+                    .putLong("dur_${video.id}", dur)
+                    .apply()
+            }
+            delay(3000L)
+        }
+    }
+
+    // Auto-hide transient seek badge & brightness/volume HUD
+    LaunchedEffect(seekIndicatorText) {
+        if (seekIndicatorText != null) {
+            delay(750L)
+            seekIndicatorText = null
+        }
+    }
+    LaunchedEffect(gestureHudLabel) {
+        if (gestureHudLabel != null) {
+            delay(950L)
+            gestureHudLabel = null
+        }
+    }
+
     DisposableEffect(exoPlayer, video.id) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY && !appliedResume && savedResumeMs > 5_000L) {
+                    appliedResume = true
+                    val dur = exoPlayer.duration
+                    if (dur <= 0L || savedResumeMs < (dur * 0.94f).toLong()) {
+                        exoPlayer.seekTo(savedResumeMs)
+                    }
+                }
+                if (playbackState == Player.STATE_ENDED) {
+                    videoPrefs.edit().remove("pos_${video.id}").apply()
+                }
             }
 
             override fun onRenderedFirstFrame() {
@@ -1099,11 +1207,27 @@ private fun LongVideoPlayerScreen(
         exoPlayer.addListener(listener)
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                val dur = exoPlayer.duration
+                val pos = exoPlayer.currentPosition
+                if (dur > 0L && pos > 0L) {
+                    videoPrefs.edit()
+                        .putLong("pos_${video.id}", pos)
+                        .putLong("dur_${video.id}", dur)
+                        .apply()
+                }
                 exoPlayer.pause()
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose {
+            val dur = exoPlayer.duration
+            val pos = exoPlayer.currentPosition
+            if (dur > 0L && pos > 0L) {
+                videoPrefs.edit()
+                    .putLong("pos_${video.id}", pos)
+                    .putLong("dur_${video.id}", dur)
+                    .apply()
+            }
             lifecycleOwner.lifecycle.removeObserver(obs)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -1203,6 +1327,200 @@ private fun LongVideoPlayerScreen(
                 }
             }
 
+            // Left/Right upper gesture strips: double-tap -10s/+10s, hold for 2x preview, vertical drag brightness/volume
+            if (playbackUri != null && firstFrameRendered) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 56.dp, bottom = 66.dp)
+                        .align(Alignment.Center)
+                ) {
+                    // Left flank: double-tap -10s, hold 2x, vertical swipe brightness
+                    Box(
+                        modifier = Modifier
+                            .weight(0.32f)
+                            .fillMaxSize()
+                            .pointerInput(video.id) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        val nextPos = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                        exoPlayer.seekTo(nextPos)
+                                        seekIndicatorText = "-10с"
+                                    },
+                                    onLongPress = {
+                                        isSpeedBoostActive = true
+                                        exoPlayer.setPlaybackSpeed(2f)
+                                    },
+                                    onPress = {
+                                        tryAwaitRelease()
+                                        if (isSpeedBoostActive) {
+                                            isSpeedBoostActive = false
+                                            exoPlayer.setPlaybackSpeed(1f)
+                                        }
+                                    }
+                                )
+                            }
+                            .pointerInput(video.id, isFullscreen) {
+                                if (!isFullscreen || activity == null) return@pointerInput
+                                detectVerticalDragGestures { _, dragAmount ->
+                                    val lp = activity.window.attributes
+                                    val cur = if (lp.screenBrightness in 0f..1f) lp.screenBrightness else 0.5f
+                                    val next = (cur - dragAmount / 600f).coerceIn(0.05f, 1f)
+                                    lp.screenBrightness = next
+                                    activity.window.attributes = lp
+                                    gestureHudIsBrightness = true
+                                    gestureHudFraction = next
+                                    gestureHudLabel = "${(next * 100).roundToInt()}%"
+                                }
+                            }
+                    )
+                    Spacer(Modifier.weight(0.36f))
+                    // Right flank: double-tap +10s, hold 2x, vertical swipe volume
+                    Box(
+                        modifier = Modifier
+                            .weight(0.32f)
+                            .fillMaxSize()
+                            .pointerInput(video.id) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        val dur = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                        val nextPos = (exoPlayer.currentPosition + 10_000L).coerceAtMost(dur)
+                                        exoPlayer.seekTo(nextPos)
+                                        seekIndicatorText = "+10с"
+                                    },
+                                    onLongPress = {
+                                        isSpeedBoostActive = true
+                                        exoPlayer.setPlaybackSpeed(2f)
+                                    },
+                                    onPress = {
+                                        tryAwaitRelease()
+                                        if (isSpeedBoostActive) {
+                                            isSpeedBoostActive = false
+                                            exoPlayer.setPlaybackSpeed(1f)
+                                        }
+                                    }
+                                )
+                            }
+                            .pointerInput(video.id, isFullscreen) {
+                                if (!isFullscreen || audioManager == null) return@pointerInput
+                                var accum = 0f
+                                detectVerticalDragGestures { _, dragAmount ->
+                                    accum += -dragAmount
+                                    val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                    val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                    val stepThreshold = 42f
+                                    if (kotlin.math.abs(accum) >= stepThreshold) {
+                                        val delta = (accum / stepThreshold).toInt()
+                                        accum -= delta * stepThreshold
+                                        val nextVol = (curVol + delta).coerceIn(0, maxVol)
+                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
+                                        gestureHudIsBrightness = false
+                                        gestureHudFraction = nextVol.toFloat() / maxVol.toFloat()
+                                        gestureHudLabel = "${((nextVol.toFloat() / maxVol.toFloat()) * 100).roundToInt()}%"
+                                    }
+                                }
+                            }
+                    )
+                }
+            }
+
+            // Transient Hold-for-2x Pill
+            AnimatedVisibility(
+                visible = isSpeedBoostActive,
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 14.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Black.copy(alpha = 0.72f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("2×", color = Color.White, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.labelLarge)
+                        Icon(Icons.Outlined.FastForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+
+            // Transient Double-Tap Seek Pill (-10с / +10с)
+            AnimatedVisibility(
+                visible = seekIndicatorText != null,
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut(),
+                modifier = Modifier
+                    .align(if (seekIndicatorText?.startsWith("-") == true) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(horizontal = 28.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.68f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (seekIndicatorText?.startsWith("-") == true) Icons.Outlined.FastRewind else Icons.Outlined.FastForward,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = seekIndicatorText.orEmpty(),
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+
+            // Transient Brightness / Volume HUD in Fullscreen
+            AnimatedVisibility(
+                visible = gestureHudLabel != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Black.copy(alpha = 0.72f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (gestureHudIsBrightness) Icons.Outlined.Brightness6 else Icons.Outlined.VolumeUp,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        LinearProgressIndicator(
+                            progress = { gestureHudFraction.coerceIn(0f, 1f) },
+                            color = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.28f),
+                            strokeCap = StrokeCap.Round,
+                            modifier = Modifier.width(84.dp).height(4.dp)
+                        )
+                        Text(
+                            text = gestureHudLabel.orEmpty(),
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
+
             // Clean Fullscreen toggle button only (no extra Gear button)
             Surface(
                 shape = CircleShape,
@@ -1264,58 +1582,209 @@ private fun LongVideoPlayerScreen(
                         .fillMaxWidth()
                         .weight(1f)
                         .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-
-
-                Text(
-                    text = video.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = onToggleLike,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("$likeCount")
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { showComments = true }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    if (showResumeHint) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text("${comments.size}", fontWeight = FontWeight.SemiBold)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Токтогон жерден улантылды (${formatVideoTimeMs(savedResumeMs)})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        showResumeHint = false
+                                        exoPlayer.seekTo(0L)
+                                        videoPrefs.edit().remove("pos_${video.id}").apply()
+                                    },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Башынан", fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
-                }
-                if (video.description.isNotBlank()) {
+
                     Text(
-                        text = video.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = video.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold
                     )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isLiked) Color(0xFFE11D48).copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(onClick = onToggleLike)
+                                .testTag("video_like_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Лайк",
+                                    tint = if (isLiked) Color(0xFFE11D48) else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "$likeCount",
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isLiked) Color(0xFFE11D48) else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { showComments = true }
+                                .testTag("video_comments_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Коммент", modifier = Modifier.size(19.dp))
+                                Text("${comments.size}", fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
+
+                    if (video.description.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = video.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    }
+
+                    if (upNextVideos.isNotEmpty()) {
+                        Text(
+                            text = "Кийинки видеолор",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            upNextVideos.take(8).forEach { nextVid ->
+                                val unlocked = isAdmin || nextVid.priceKgs == 0 ||
+                                    purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.VIDEO, nextVid.id))
+                                val nextThumb by rememberBase64Bitmap(nextVid.coverThumbBase64)
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelectVideo(nextVid) }
+                                        .testTag("video_up_next_${nextVid.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(108.dp)
+                                                .height(66.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0xFF0F172A))
+                                        ) {
+                                            when {
+                                                nextVid.coverImageUrl.isNotBlank() -> {
+                                                    AsyncImage(
+                                                        model = nextVid.coverImageUrl,
+                                                        contentDescription = nextVid.title,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                                nextThumb != null && !nextThumb!!.isRecycled -> {
+                                                    Image(
+                                                        bitmap = nextThumb!!.asImageBitmap(),
+                                                        contentDescription = nextVid.title,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = if (unlocked) Color.White.copy(alpha = 0.92f) else Color(0xFFD4AF37),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(4.dp)
+                                                    .size(24.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = if (unlocked) Icons.Filled.PlayArrow else Icons.Outlined.Lock,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFF111827),
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = nextVid.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (!unlocked && nextVid.priceKgs > 0) {
+                                                PillBadge(
+                                                    text = "${nextVid.priceKgs} ${w.walletCurrency}",
+                                                    containerColor = Color(0xFFD4AF37),
+                                                    contentColor = Color(0xFF1A1405)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(24.dp))
                 }
             }
         }
@@ -1331,6 +1800,14 @@ private fun LongVideoPlayerScreen(
             onDismiss = { showComments = false }
         )
     }
+}
+
+private fun formatVideoTimeMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
 }
 
 private fun decodeVideoThumbSafe(base64Raw: String): Bitmap? {

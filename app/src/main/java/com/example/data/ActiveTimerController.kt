@@ -262,6 +262,15 @@ object ActiveTimerController {
         }
     }
 
+    fun adjustSeconds(context: Context, deltaSec: Int) {
+        val st = _state.value
+        if (!st.isActive || !st.isCustomInterval || st.isCompleted) return
+        val nextLeft = (st.secondsLeft + deltaSec).coerceAtLeast(1)
+        val nextTotal = maxOf(st.totalSeconds, nextLeft)
+        _state.update { it.copy(secondsLeft = nextLeft, totalSeconds = nextTotal) }
+        syncServiceNotificationOnly(context.applicationContext)
+    }
+
     fun dismiss(context: Context) {
         stopInternalTicker()
         _state.value = FloatingTimerSnapshot(isActive = false)

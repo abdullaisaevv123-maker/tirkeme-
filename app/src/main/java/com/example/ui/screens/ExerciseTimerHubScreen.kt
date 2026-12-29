@@ -9,10 +9,13 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -790,32 +793,33 @@ private fun ExerciseTimerDetailScreen(
                 )
             }
 
-            // Meta badges
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Modern Workout Stats Trio (Duration • Steps • Schedule)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 val modeColor = when (exercise.timerKind) {
                     ExerciseTimerKind.STEPS -> MaterialTheme.colorScheme.primary
                     ExerciseTimerKind.SETS -> Color(0xFFEA580C)
                     ExerciseTimerKind.BREATHING -> Color(0xFF0284C7)
                 }
-                val modeText = when (exercise.timerKind) {
-                    ExerciseTimerKind.STEPS -> "Көнүгүү"
-                    ExerciseTimerKind.SETS -> "${exercise.config.setsCount} подход"
-                    ExerciseTimerKind.BREATHING -> "Дем алуу"
-                }
-                PillBadge(
-                    text = modeText,
-                    containerColor = modeColor.copy(alpha = 0.14f),
-                    contentColor = modeColor
+                WorkoutStatTile(
+                    label = "Убакыт",
+                    value = ExerciseScheduleHelper.formatDurationMmSs(exercise.totalDurationSec),
+                    accent = modeColor,
+                    modifier = Modifier.weight(1f)
                 )
-                PillBadge(
-                    text = if (exercise.scheduleMode == ExerciseScheduleMode.PROGRESSIVE_REST) strings.progressiveRestLabel else strings.dailyLabel,
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                WorkoutStatTile(
+                    label = "Кадам",
+                    value = if (exercise.timerKind == ExerciseTimerKind.SETS) "${exercise.config.setsCount}" else "${exercise.steps.size}",
+                    accent = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.weight(1f)
                 )
-                PillBadge(
-                    text = ExerciseScheduleHelper.formatDurationMmSs(exercise.totalDurationSec),
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                WorkoutStatTile(
+                    label = "График",
+                    value = if (exercise.scheduleMode == ExerciseScheduleMode.PROGRESSIVE_REST) "1+2" else "Күн",
+                    accent = Color(0xFF0D9488),
+                    modifier = Modifier.weight(1f)
                 )
             }
 
@@ -839,39 +843,78 @@ private fun ExerciseTimerDetailScreen(
                 fontWeight = FontWeight.ExtraBold
             )
 
-            exercise.steps.forEachIndexed { idx, step ->
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+            // Connected vertical timeline stepper
+            Column(modifier = Modifier.fillMaxWidth()) {
+                exercise.steps.forEachIndexed { idx, step ->
+                    val isLast = idx == exercise.steps.lastIndex
+                    val stepIsRest = step.name.contains("Эс алуу", ignoreCase = true)
+                    val dotColor = if (stepIsRest) Color(0xFF0D9488) else MaterialTheme.colorScheme.primary
                     Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(34.dp)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.width(34.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text("${idx + 1}", fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Surface(
+                                shape = CircleShape,
+                                color = dotColor.copy(alpha = 0.16f),
+                                border = BorderStroke(1.5.dp, dotColor),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "${idx + 1}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = dotColor
+                                    )
+                                }
+                            }
+                            if (!isLast) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.dp)
+                                        .height(34.dp)
+                                        .background(dotColor.copy(alpha = 0.25f))
+                                )
                             }
                         }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(step.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            if (step.note.isNotBlank()) {
-                                Text(step.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(bottom = if (isLast) 0.dp else 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(step.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    if (step.note.isNotBlank()) {
+                                        Text(step.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = dotColor.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = ExerciseScheduleHelper.formatDurationMmSs(step.durationSec),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = dotColor,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
                             }
                         }
-                        Text(
-                            text = ExerciseScheduleHelper.formatDurationMmSs(step.durationSec),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
                     }
                 }
             }
@@ -1107,21 +1150,70 @@ private fun IntervalExerciseTimerScreen(
             }
             val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
 
+            val isFinalCountdown = isRunning && secLeft in 1..3
+            val pulseScale by animateFloatAsState(
+                targetValue = if (isFinalCountdown) 1.09f else 1f,
+                animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
+                label = "finalCountdownPulse"
+            )
+            val activeAccent = if (isFinalCountdown) Color(0xFFE11D48) else primaryColor
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                activeAccent.copy(alpha = 0.14f),
+                                MaterialTheme.colorScheme.background
+                            ),
+                            radius = 780f
+                        )
+                    )
                     .padding(innerPadding)
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    // Multi-segment step progress bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        steps.forEachIndexed { idx, _ ->
+                            val fillFrac = when {
+                                idx < currentIdx -> 1f
+                                idx == currentIdx -> animProgress
+                                else -> 0f
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(fillFrac)
+                                        .height(5.dp)
+                                        .background(if (idx == currentIdx) activeAccent else primaryColor)
+                                )
+                            }
+                        }
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (isSetsMode) {
                             PillBadge(
-                                text = if (isRestStep) "ЭС АЛУУ" else "РАБОТА",
-                                containerColor = primaryColor.copy(alpha = 0.16f),
-                                contentColor = primaryColor
+                                text = if (isRestStep) "ЭС АЛУУ" else "ЖУМУШ",
+                                containerColor = activeAccent.copy(alpha = 0.16f),
+                                contentColor = activeAccent
                             )
                         }
                         PillBadge(
@@ -1134,7 +1226,7 @@ private fun IntervalExerciseTimerScreen(
                         text = currentStep.name,
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.ExtraBold,
-                        color = if (isSetsMode) primaryColor else MaterialTheme.colorScheme.onSurface,
+                        color = if (isSetsMode) activeAccent else MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
                     if (currentStep.note.isNotBlank()) {
@@ -1147,53 +1239,116 @@ private fun IntervalExerciseTimerScreen(
                     }
                 }
 
-                // Giant Full-Screen Timer Ring
-                Box(
-                    modifier = Modifier.size(296.dp),
-                    contentAlignment = Alignment.Center
+                // Giant Full-Screen Timer Ring with soft ambient phase glow + final 3s pulse
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val strokeW = 18.dp.toPx()
-                        val arcSize = size.minDimension - strokeW
-                        val topLeft = Offset((size.width - arcSize) / 2f, (size.height - arcSize) / 2f)
-                        drawArc(
-                            color = trackColor,
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = Size(arcSize, arcSize),
-                            style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                        )
-                        drawArc(
-                            color = primaryColor,
-                            startAngle = -90f,
-                            sweepAngle = 360f * (1f - animProgress),
-                            useCenter = false,
-                            topLeft = topLeft,
-                            size = Size(arcSize, arcSize),
-                            style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = ExerciseScheduleHelper.formatDurationMmSs(secLeft),
-                            style = MaterialTheme.typography.displayLarge.copy(
-                                fontSize = 62.sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        if (currentIdx < steps.lastIndex) {
-                            Text(
-                                text = "${strings.nextLabel}: ${steps[currentIdx + 1].name}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 24.dp)
+                    Box(
+                        modifier = Modifier.size(282.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(activeAccent.copy(alpha = 0.16f), Color.Transparent)
+                                ),
+                                radius = size.minDimension / 2f
                             )
+                            val strokeW = 18.dp.toPx()
+                            val arcSize = size.minDimension - strokeW
+                            val topLeft = Offset((size.width - arcSize) / 2f, (size.height - arcSize) / 2f)
+                            drawArc(
+                                color = trackColor,
+                                startAngle = -90f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = Size(arcSize, arcSize),
+                                style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                            )
+                            drawArc(
+                                color = activeAccent,
+                                startAngle = -90f,
+                                sweepAngle = 360f * (1f - animProgress),
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = Size(arcSize, arcSize),
+                                style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = ExerciseScheduleHelper.formatDurationMmSs(secLeft),
+                                style = MaterialTheme.typography.displayLarge.copy(
+                                    fontSize = 62.sp,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isFinalCountdown) activeAccent else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.scale(pulseScale)
+                            )
+                            Text(
+                                text = "${(animProgress * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = activeAccent.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+
+                    // Live Next-Step Preview Card + Quick -15s / +15s pills
+                    if (currentIdx < steps.lastIndex) {
+                        val nextStep = steps[currentIdx + 1]
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.nextLabel.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = nextStep.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                PillBadge(
+                                    text = ExerciseScheduleHelper.formatDurationMmSs(nextStep.durationSec),
+                                    containerColor = primaryColor.copy(alpha = 0.14f),
+                                    contentColor = primaryColor
+                                )
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(
+                            onClick = { com.example.data.ActiveTimerController.adjustSeconds(context, -15) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.height(48.dp).testTag("timer_minus_15_btn")
+                        ) {
+                            Text("-15с", fontWeight = FontWeight.ExtraBold)
+                        }
+                        OutlinedButton(
+                            onClick = { com.example.data.ActiveTimerController.adjustSeconds(context, 15) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.height(48.dp).testTag("timer_plus_15_btn")
+                        ) {
+                            Text("+15с", fontWeight = FontWeight.ExtraBold)
                         }
                     }
                 }
@@ -1202,8 +1357,8 @@ private fun IntervalExerciseTimerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                        .padding(bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
@@ -1521,12 +1676,21 @@ private fun GuidedBreathingTimerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                phaseColor.copy(alpha = 0.16f),
+                                MaterialTheme.colorScheme.background
+                            ),
+                            radius = 780f
+                        )
+                    )
                     .padding(innerPadding)
                     .padding(horizontal = 24.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PillBadge(
                             text = "Айлампа $cycleCount",
@@ -1638,6 +1802,17 @@ private fun GuidedBreathingTimerScreen(
                             Spacer(Modifier.height(4.dp))
                             Text("Кайталоо", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            FilledIconButton(
+                                onClick = { totalSecLeft += 60 },
+                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                modifier = Modifier.size(58.dp).testTag("breath_add_min_btn")
+                            ) {
+                                Text("+1м", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text("Узартуу", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
 
                     Button(
@@ -1709,8 +1884,27 @@ private fun ExerciseHistoryCalendarView(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Summary pills
+        // Summary pills including current consecutive streak!
         item {
+            val streakDays = remember(logs) {
+                val activeDates = logs.map { it.dateKey }.toSet()
+                val cal = Calendar.getInstance()
+                var streak = 0
+                val todayStr = ExerciseScheduleHelper.formatDateKey(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH))
+                if (!activeDates.contains(todayStr)) {
+                    cal.add(Calendar.DAY_OF_MONTH, -1)
+                }
+                while (true) {
+                    val key = ExerciseScheduleHelper.formatDateKey(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH))
+                    if (activeDates.contains(key)) {
+                        streak += 1
+                        cal.add(Calendar.DAY_OF_MONTH, -1)
+                    } else {
+                        break
+                    }
+                }
+                streak
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillBadge(
                     text = strings.totalSessions(logs.size),
@@ -1722,6 +1916,13 @@ private fun ExerciseHistoryCalendarView(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                 )
+                if (streakDays > 0) {
+                    PillBadge(
+                        text = "$streakDays күн катарынан",
+                        containerColor = Color(0xFFEA580C).copy(alpha = 0.16f),
+                        contentColor = Color(0xFFEA580C)
+                    )
+                }
             }
         }
 
@@ -1892,6 +2093,41 @@ private fun ExerciseHistoryCalendarView(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WorkoutStatTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = accent.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.22f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = accent,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
         }
     }
 }
