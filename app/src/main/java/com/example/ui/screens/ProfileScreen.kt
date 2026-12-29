@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -87,6 +88,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppLanguage
+import com.example.data.ArticleItem
 import com.example.data.DriveFileSummary
 import com.example.data.DriveFolderTarget
 import com.example.data.LocalAppStrings
@@ -96,6 +98,7 @@ import com.example.data.LocalV3Strings
 import com.example.data.LocalV4Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.PurchasedFilter
+import com.example.data.SharedVideoItem
 import com.example.data.UploadContentType
 import com.example.ui.MainUiState
 import com.example.ui.components.AdminDriveSection
@@ -122,6 +125,10 @@ fun ProfileScreen(
     pendingTopUpCount: Int,
     onOpenWallet: () -> Unit,
     onOpenPurchased: (PurchasedFilter) -> Unit,
+    onLoadAllLikes: () -> Unit = {},
+    onOpenLikedVideo: (SharedVideoItem) -> Unit = {},
+    onUnlikeVideo: (SharedVideoItem) -> Unit = {},
+    onUnlikeArticle: (ArticleItem) -> Unit = {},
     onSaveProfile: (
         name: String,
         age: Int,
@@ -165,13 +172,29 @@ fun ProfileScreen(
     var showResetConfirm by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showAppPasswordDialog by remember { mutableStateOf(false) }
+    var showLikedScreen by remember { mutableStateOf(false) }
 
-    LaunchedEffect(showSettingsSheet) {
-        onSettingsOpenChanged(showSettingsSheet)
+    LaunchedEffect(Unit) {
+        onLoadAllLikes()
+    }
+    LaunchedEffect(showSettingsSheet, showLikedScreen) {
+        onSettingsOpenChanged(showSettingsSheet || showLikedScreen)
     }
     DisposableEffect(Unit) {
         onDispose { onSettingsOpenChanged(false) }
     }
+
+    val likedVideos = remember(uiState.sharedVideos, uiState.videoLikesMap, uiState.userId) {
+        val uid = uiState.userId
+        if (uid.isBlank()) emptyList()
+        else uiState.sharedVideos.filter { uiState.videoLikesMap[it.id]?.contains(uid) == true }
+    }
+    val likedArticles = remember(uiState.articles, uiState.articleLikesMap, uiState.userId) {
+        val uid = uiState.userId
+        if (uid.isBlank()) emptyList()
+        else uiState.articles.filter { uiState.articleLikesMap[it.id]?.contains(uid) == true }
+    }
+    val totalLikedCount = likedVideos.size + likedArticles.size
 
     val displayName = uiState.prefs.displayName.ifBlank { userDisplayName.ifBlank { ex.homeDefaultName } }
     val booksCount = uiState.purchases.count { it.itemType == UploadContentType.PDF }
@@ -410,6 +433,81 @@ fun ProfileScreen(
                 )
             }
         }
+
+        // 4. Liked Items ("Лайк басылгандар")
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, Color(0xFFE11D48).copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        onLoadAllLikes()
+                        showLikedScreen = true
+                    }
+                    .testTag("profile_liked_items_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFFE11D48).copy(alpha = 0.12f),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Filled.Favorite,
+                                contentDescription = "Лайк басылгандар",
+                                tint = Color(0xFFE11D48),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Лайк басылгандар",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Видео: ${likedVideos.size} • Макала: ${likedArticles.size}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (totalLikedCount > 0) {
+                        PillBadge(
+                            text = totalLikedCount.toString(),
+                            containerColor = Color(0xFFE11D48).copy(alpha = 0.14f),
+                            contentColor = Color(0xFFE11D48)
+                        )
+                    }
+                    Icon(
+                        Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    if (showLikedScreen) {
+        LikedItemsScreen(
+            likedVideos = likedVideos,
+            likedArticles = likedArticles,
+            onOpenVideo = { vid ->
+                showLikedScreen = false
+                onOpenLikedVideo(vid)
+            },
+            onUnlikeVideo = onUnlikeVideo,
+            onUnlikeArticle = onUnlikeArticle,
+            onBack = { showLikedScreen = false }
+        )
     }
 
     // Instagram-style right-side slide-in Settings panel

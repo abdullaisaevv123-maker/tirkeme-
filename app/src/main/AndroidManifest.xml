@@ -16,6 +16,20 @@
 
     <queries>
         <package android:name="com.maanavan.mb_kyrgyzstan" />
+        <package android:name="kg.o.nurtelecom" />
+        <package android:name="kg.bakai.mobile" />
+        <package android:name="kg.megacom.megapay" />
+        <package android:name="kg.demirbank.mobile" />
+        <package android:name="kg.optimabank.optima24" />
+        <package android:name="kg.rsk.mobile" />
+        <package android:name="kg.kompanion.mobile" />
+        <package android:name="kg.balance.app" />
+        <package android:name="kg.pay24.app" />
+        <package android:name="kg.ab.mobile" />
+        <package android:name="kg.ipc.elcart" />
+        <package android:name="kg.kicb.mobile" />
+        <package android:name="kg.keremetbank.mobile" />
+        <package android:name="kg.finca.mobile" />
         <intent>
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="image/png" />

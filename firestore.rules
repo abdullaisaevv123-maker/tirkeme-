@@ -868,6 +868,33 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isAdmin() && isValidId(articleId);
+
+      match /likes/{likeUid} {
+        allow get, list: if isSignedIn();
+        allow create: if isOwner(likeUid) &&
+          isValidId(articleId) &&
+          incoming().keys().hasAll(['userId', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'createdAt']) &&
+          incoming().userId == request.auth.uid &&
+          isValidTimestamp(incoming().createdAt);
+        allow update: if false;
+        allow delete: if isOwner(likeUid) || isAdmin();
+      }
+
+      match /comments/{commentId} {
+        allow get, list: if isSignedIn();
+        allow create: if isSignedIn() &&
+          isValidId(articleId) &&
+          isValidId(commentId) &&
+          incoming().keys().hasAll(['authorUid', 'authorName', 'text', 'createdAt']) &&
+          incoming().keys().hasOnly(['authorUid', 'authorName', 'text', 'createdAt']) &&
+          incoming().authorUid == request.auth.uid &&
+          incoming().authorName is string && incoming().authorName.size() <= 80 &&
+          incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 600 &&
+          isValidTimestamp(incoming().createdAt);
+        allow update: if false;
+        allow delete: if isSignedIn() && (existing().authorUid == request.auth.uid || isAdmin());
+      }
     }
 
     // ------------------------------------------------------------------

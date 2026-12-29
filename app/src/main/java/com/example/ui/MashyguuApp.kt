@@ -594,6 +594,14 @@ fun MashyguuApp(
                                 latestNews = latestNews,
                                 hasUnreadNews = hasUnreadNews,
                                 isAdmin = isAdmin,
+                                currentUserId = uiState.userId,
+                                articleLikesMap = uiState.articleLikesMap,
+                                activeArticleComments = uiState.activeArticleComments,
+                                onEnsureArticleLikesLoaded = { viewModel.ensureArticleLikesLoaded(it) },
+                                onObserveArticleSocial = { viewModel.observeArticleSocial(it) },
+                                onToggleArticleLike = { id, liked -> viewModel.toggleArticleLike(id, liked) },
+                                onAddArticleComment = { id, text -> viewModel.addArticleComment(id, text) },
+                                onDeleteArticleComment = { id, comment -> viewModel.deleteArticleComment(id, comment) },
                                 onAdminAddArticle = {
                                     viewModel.openAdminStudio(
                                         UploadContentType.ARTICLE,
@@ -777,6 +785,10 @@ fun MashyguuApp(
                                 pendingTopUpCount = if (isAdmin) pendingTopUpCount else 0,
                                 onOpenWallet = { viewModel.openWalletSheet() },
                                 onOpenPurchased = { viewModel.openPurchasedItems(it) },
+                                onLoadAllLikes = { viewModel.loadAllMyLikes() },
+                                onOpenLikedVideo = { vid -> viewModel.openVideoFromProfile(vid) },
+                                onUnlikeVideo = { vid -> viewModel.toggleVideoLike(vid.id, true) },
+                                onUnlikeArticle = { art -> viewModel.toggleArticleLike(art.id, true) },
                                 onSaveProfile = { name, age, gender, country, region, city, address ->
                                     viewModel.updateProfile(name, age, gender, country, region, city, address)
                                 },
@@ -863,6 +875,9 @@ fun MashyguuApp(
                                 ActiveTimerController.handleAction(context, ActiveTimerController.ACTION_NEXT)
                             },
                             onEnterPip = onRequestEnterPip,
+                            onToggleSound = {
+                                ActiveTimerController.handleAction(context, ActiveTimerController.ACTION_TOGGLE_SOUND)
+                            },
                             onClose = {
                                 if (!floatingTimer.isCustomInterval) viewModel.closeTimer()
                                 ActiveTimerController.dismiss(context)

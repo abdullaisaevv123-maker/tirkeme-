@@ -13,6 +13,9 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.ServerTimestamp
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
@@ -337,6 +340,115 @@ class CloudV2Repository(context: Context) {
             .delete().await()
         Unit
     }.also { if (it.exceptionOrNull() is CancellationException) throw it.exceptionOrNull()!! }
+
+    // ---------------- Article Social (Likes & Comments) ----------------
+
+    fun observeArticleLikes(articleId: String): Flow<Set<String>> = flow {
+        val id = safeId(articleId)
+        if (id.isBlank()) {
+            emit(emptySet()); return@flow
+        }
+        emitAll(
+            db.collection("articles").document(id).collection("likes")
+                .snapshots()
+                .map { snap -> snap.documents.map { it.id }.toSet() }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptySet())
+                }
+        )
+    }
+
+    suspend fun toggleArticleLike(articleId: String, currentlyLiked: Boolean): Result<Unit> = runCatching {
+        val myUid = uid()
+        val ref = db.collection("articles").document(safeId(articleId)).collection("likes").document(myUid)
+        if (currentlyLiked) {
+            ref.delete().await()
+        } else {
+            ref.set(mapOf("userId" to myUid, "createdAt" to FieldValue.serverTimestamp())).await()
+        }
+        Unit
+    }.also { if (it.exceptionOrNull() is CancellationException) throw it.exceptionOrNull()!! }
+
+    fun observeArticleComments(articleId: String): Flow<List<VideoCommentItem>> = flow {
+        val id = safeId(articleId)
+        if (id.isBlank()) {
+            emit(emptyList()); return@flow
+        }
+        emitAll(
+            db.collection("articles").document(id).collection("comments")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(FsVideoComment::class.java).map { dto ->
+                        VideoCommentItem(
+                            id = dto.id,
+                            authorUid = dto.authorUid,
+                            authorName = dto.authorName,
+                            text = dto.text,
+                            createdAtMillis = dto.createdAt?.time ?: 0L
+                        )
+                    }
+                }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun addArticleComment(articleId: String, authorName: String, text: String): Result<Unit> = runCatching {
+        val myUid = uid()
+        val clean = text.trim().take(600)
+        require(clean.isNotEmpty())
+        val cid = "acm_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        db.collection("articles").document(safeId(articleId)).collection("comments").document(cid)
+            .set(
+                mapOf(
+                    "authorUid" to myUid,
+                    "authorName" to authorName.trim().ifBlank { "Колдонуучу" }.take(80),
+                    "text" to clean,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        Unit
+    }.also { if (it.exceptionOrNull() is CancellationException) throw it.exceptionOrNull()!! }
+
+    suspend fun deleteArticleComment(articleId: String, commentId: String): Result<Unit> = runCatching {
+        db.collection("articles").document(safeId(articleId))
+            .collection("comments").document(safeId(commentId))
+            .delete().await()
+        Unit
+    }.also { if (it.exceptionOrNull() is CancellationException) throw it.exceptionOrNull()!! }
+
+    /**
+     * Checks which items from [itemIds] inside [collectionName] ("sharedVideos" or "articles")
+     * have a like document owned by the current user. Uses direct doc gets so no extra
+     * Firestore collectionGroup index or rule change is required.
+     */
+    suspend fun fetchMyLikedIds(collectionName: String, itemIds: List<String>): Set<String> {
+        val myUid = runCatching { uid() }.getOrNull().orEmpty()
+        if (myUid.isBlank() || itemIds.isEmpty()) return emptySet()
+        val safeCol = if (collectionName == "articles") "articles" else "sharedVideos"
+        val cleanIds = itemIds.map { safeId(it) }.filter { it.isNotBlank() }.distinct().take(60)
+        if (cleanIds.isEmpty()) return emptySet()
+        return coroutineScope {
+            cleanIds.map { id ->
+                async {
+                    try {
+                        val snap = db.collection(safeCol).document(id)
+                            .collection("likes").document(myUid)
+                            .get().await()
+                        if (snap.exists()) id else null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull().toSet()
+        }
+    }
 
     // ---------------- Recipes ----------------
 

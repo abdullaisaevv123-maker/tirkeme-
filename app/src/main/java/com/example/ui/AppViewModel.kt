@@ -165,6 +165,8 @@ data class MainUiState(
     val activePagedPdfPages: List<PdfPageItem> = emptyList(),
     val videoLikesMap: Map<String, Set<String>> = emptyMap(),
     val activeVideoComments: List<VideoCommentItem> = emptyList(),
+    val articleLikesMap: Map<String, Set<String>> = emptyMap(),
+    val activeArticleComments: List<VideoCommentItem> = emptyList(),
     val purchasedFilter: PurchasedFilter? = null,
     val chapters: List<BookChapter> = emptyList(),
     val isLoadingBook: Boolean = true,
@@ -266,6 +268,8 @@ class AppViewModel(
     private val _openPagedPdfId = MutableStateFlow<String?>(null)
     private val _activeSocialVideoId = MutableStateFlow<String?>(null)
     private val _videoLikesMap = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    private val _activeSocialArticleId = MutableStateFlow<String?>(null)
+    private val _articleLikesMap = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     private val _purchasedFilter = MutableStateFlow<PurchasedFilter?>(null)
     private val _isTimerOpen = MutableStateFlow(false)
     private val _activeGuideModal = MutableStateFlow<GuideTopicId?>(null)
@@ -666,6 +670,22 @@ class AppViewModel(
             .catch { e -> if (isPureCancellation(e)) throw e; emit(_videoLikesMap.value) }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val safeActiveArticleComments = _activeSocialArticleId.flatMapLatest { id ->
+        if (id.isNullOrBlank()) flowOf(emptyList())
+        else cloudV2Repo.observeArticleComments(id)
+            .catch { e -> if (isPureCancellation(e)) throw e; emit(emptyList()) }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val safeActiveArticleLikes = _activeSocialArticleId.flatMapLatest { id ->
+        if (id.isNullOrBlank()) flowOf(emptyMap())
+        else cloudV2Repo.observeArticleLikes(id)
+            .onEach { likesSet -> _articleLikesMap.update { it + (id to likesSet) } }
+            .map { _articleLikesMap.value }
+            .catch { e -> if (isPureCancellation(e)) throw e; emit(_articleLikesMap.value) }
+    }
+
     private val mergedPrefsFlow = combine(
         prefsRepo.prefsFlow,
         safeCloudPrefs
@@ -768,10 +788,19 @@ class AppViewModel(
         SupportBundle(cfg, testing, userThread, allThreads, chat.first, chat.second, chat.third)
     }
 
+    private val articleSocialBundle = combine(
+        safeActiveArticleLikes,
+        _articleLikesMap,
+        safeActiveArticleComments
+    ) { _, mapVal, cm -> mapVal to cm }
+
     private val v2Bundle = combine(
         combine(safeRecipes, safeArticles, safePaymentBanks) { rc, ar, bk -> Triple(rc, ar, bk) },
         combine(_openPagedPdfId, safeActivePagedPdfPages) { id, pgs -> id to pgs },
-        combine(safeActiveVideoLikes, _videoLikesMap, safeActiveVideoComments) { _, mapVal, cm -> mapVal to cm },
+        combine(
+            combine(safeActiveVideoLikes, _videoLikesMap, safeActiveVideoComments) { _, mapVal, cm -> mapVal to cm },
+            articleSocialBundle
+        ) { vidSoc, artSoc -> vidSoc to artSoc },
         combine(_purchasedFilter, _pendingRecipe, _mediaUploadStatusText) { pf, pr, st -> Triple(pf, pr, st) },
         combine(_librarySubTab, _pendingLongVideo, safeUserDirectory) { lst, plv, ud -> Triple(lst, plv, ud) }
     ) { content, paged, social, misc, v3 ->
@@ -781,8 +810,10 @@ class AppViewModel(
             paymentBanks = content.third,
             openPagedPdfId = paged.first,
             activePagedPdfPages = paged.second,
-            videoLikesMap = social.first,
-            activeVideoComments = social.second,
+            videoLikesMap = social.first.first,
+            activeVideoComments = social.first.second,
+            articleLikesMap = social.second.first,
+            activeArticleComments = social.second.second,
             purchasedFilter = misc.first,
             pendingRecipe = misc.second,
             uploadStatusText = misc.third,
@@ -864,6 +895,8 @@ class AppViewModel(
             activePagedPdfPages = v2.activePagedPdfPages,
             videoLikesMap = v2.videoLikesMap,
             activeVideoComments = v2.activeVideoComments,
+            articleLikesMap = v2.articleLikesMap,
+            activeArticleComments = v2.activeArticleComments,
             purchasedFilter = v2.purchasedFilter,
             chapters = bp.uiCore.chapters,
             isLoadingBook = bp.uiCore.loading,
@@ -2547,6 +2580,107 @@ class AppViewModel(
         }
     }
 
+    private val observedArticleLikeIds = mutableSetOf<String>()
+
+    fun ensureArticleLikesLoaded(articleId: String) {
+        if (articleId.isBlank() || !observedArticleLikeIds.add(articleId)) return
+        viewModelScope.launch {
+            cloudV2Repo.observeArticleLikes(articleId)
+                .catch { e -> if (isPureCancellation(e)) throw e }
+                .collect { likesSet ->
+                    _articleLikesMap.update { it + (articleId to likesSet) }
+                }
+        }
+    }
+
+    fun observeArticleSocial(articleId: String) {
+        _activeSocialArticleId.value = articleId
+        ensureArticleLikesLoaded(articleId)
+    }
+
+    fun toggleArticleLike(articleId: String, currentlyLiked: Boolean) {
+        if (articleId.isBlank()) return
+        viewModelScope.launch {
+            _articleLikesMap.update { current ->
+                val set = current[articleId].orEmpty().toMutableSet()
+                if (currentlyLiked) set.remove(currentUserId) else set.add(currentUserId)
+                current + (articleId to set)
+            }
+            val result = cloudV2Repo.toggleArticleLike(articleId, currentlyLiked)
+            if (result.isFailure) {
+                // Revert optimistic toggle on failure
+                _articleLikesMap.update { current ->
+                    val set = current[articleId].orEmpty().toMutableSet()
+                    if (currentlyLiked) set.add(currentUserId) else set.remove(currentUserId)
+                    current + (articleId to set)
+                }
+            }
+        }
+    }
+
+    fun addArticleComment(articleId: String, text: String) {
+        if (articleId.isBlank()) return
+        val name = uiState.value.prefs.displayName.ifBlank { userEmail.substringBefore("@") }
+        viewModelScope.launch {
+            cloudV2Repo.addArticleComment(articleId, name, text)
+        }
+    }
+
+    fun deleteArticleComment(articleId: String, comment: VideoCommentItem) {
+        if (articleId.isBlank()) return
+        viewModelScope.launch {
+            cloudV2Repo.deleteArticleComment(articleId, comment.id)
+        }
+    }
+
+    private var lastLikesSyncMillis = 0L
+
+    fun loadAllMyLikes(force: Boolean = false) {
+        val uid = currentUserId
+        if (uid.isBlank()) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastLikesSyncMillis < 8_000L) return
+        lastLikesSyncMillis = now
+        val videoIds = uiState.value.sharedVideos.map { it.id }
+        val articleIds = uiState.value.articles.map { it.id }
+        viewModelScope.launch {
+            val likedVideos = cloudV2Repo.fetchMyLikedIds("sharedVideos", videoIds)
+            val likedArticles = cloudV2Repo.fetchMyLikedIds("articles", articleIds)
+            if (likedVideos.isNotEmpty()) {
+                _videoLikesMap.update { current ->
+                    val next = current.toMutableMap()
+                    likedVideos.forEach { vidId ->
+                        next[vidId] = (next[vidId].orEmpty() + uid)
+                    }
+                    next
+                }
+            }
+            if (likedArticles.isNotEmpty()) {
+                _articleLikesMap.update { current ->
+                    val next = current.toMutableMap()
+                    likedArticles.forEach { artId ->
+                        next[artId] = (next[artId].orEmpty() + uid)
+                    }
+                    next
+                }
+            }
+        }
+    }
+
+    fun openVideoFromProfile(video: SharedVideoItem) {
+        val unlocked = isAdmin || video.priceKgs == 0 ||
+            uiState.value.purchasedKeys.contains(PurchaseItem.keyFor(UploadContentType.VIDEO, video.id))
+        if (!unlocked) {
+            openPaywallForVideo(video)
+        } else if (video.isLongVideo) {
+            _pendingLongVideo.value = video
+            _librarySubTab.value = LibrarySubTab.VIDEOS
+            _activeTab.value = AppTab.LIBRARY
+        } else {
+            _activeTab.value = AppTab.SHORTS
+        }
+    }
+
     fun publishAdminCourse(
         imageUri: Uri?,
         title: String,
@@ -3481,6 +3615,8 @@ class AppViewModel(
         val activePagedPdfPages: List<PdfPageItem>,
         val videoLikesMap: Map<String, Set<String>>,
         val activeVideoComments: List<VideoCommentItem>,
+        val articleLikesMap: Map<String, Set<String>>,
+        val activeArticleComments: List<VideoCommentItem>,
         val purchasedFilter: PurchasedFilter?,
         val pendingRecipe: RecipeItem?,
         val uploadStatusText: String?,

@@ -369,6 +369,84 @@ internal fun shareQrBitmap(
     }
 }
 
+internal fun resolveBankPackageName(bankName: String): String? {
+    val n = bankName.lowercase()
+    return when {
+        n.contains("mbank") || n.contains("мбанк") -> "com.maanavan.mb_kyrgyzstan"
+        n.contains("o!bank") || n.contains("о!банк") || n.contains("обанк") || n.contains("o! банк") || n.contains("o!деньги") -> "kg.o.nurtelecom"
+        n.contains("bakai") || n.contains("бакай") -> "kg.bakai.mobile"
+        n.contains("megapay") || n.contains("мегапей") || n.contains("мегапэй") -> "kg.megacom.megapay"
+        n.contains("demir") || n.contains("демир") -> "kg.demirbank.mobile"
+        n.contains("optima") || n.contains("оптима") -> "kg.optimabank.optima24"
+        n.contains("элдик") || n.contains("eldik") || n.contains("rsk") || n.contains("рск") -> "kg.rsk.mobile"
+        n.contains("компаньон") || n.contains("kompanion") -> "kg.kompanion.mobile"
+        n.contains("баланс") || n.contains("balance") -> "kg.balance.app"
+        n.contains("pay24") || n.contains("пай24") -> "kg.pay24.app"
+        n.contains("abank") || n.contains("абанк") || n.contains("айыл") || n.contains("aiyl") -> "kg.ab.mobile"
+        n.contains("элкарт") || n.contains("elcart") || n.contains("elkart") -> "kg.ipc.elcart"
+        n.contains("kicb") -> "kg.kicb.mobile"
+        n.contains("ккв") || n.contains("keremet") || n.contains("керемет") -> "kg.keremetbank.mobile"
+        n.contains("мой дом") || n.contains("finca") || n.contains("финса") -> "kg.finca.mobile"
+        else -> null
+    }
+}
+
+/**
+ * Jumps straight into the chosen Kyrgyz bank app without showing any intermediate QR / copy / share screen.
+ * Copies the chosen amount quietly to the clipboard so the user can paste it immediately inside the bank app.
+ */
+internal fun openBankAppDirectly(
+    context: Context,
+    bank: PaymentBankItem,
+    amountKgs: Int
+) {
+    if (amountKgs > 0) {
+        copyBankAccountQuietly(context, amountKgs.toString())
+    } else if (bank.accountNumber.isNotBlank()) {
+        copyBankAccountQuietly(context, bank.accountNumber)
+    }
+
+    val pkg = resolveBankPackageName(bank.name)
+    val pm = context.packageManager
+
+    if (pkg != null) {
+        val launchIntent = pm.getLaunchIntentForPackage(pkg)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (launchIntent != null) {
+            val started = runCatching { context.startActivity(launchIntent) }.isSuccess
+            if (started) {
+                if (amountKgs > 0) {
+                    Toast.makeText(
+                        context,
+                        "${bank.name} ачылды • Сумма: $amountKgs сом көчүрүлдү",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                return
+            }
+        }
+        // Bank not installed — open its store page cleanly
+        val storeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val webStoreIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { context.startActivity(storeIntent) }.isSuccess ||
+            runCatching { context.startActivity(webStoreIntent) }.isSuccess
+        ) {
+            return
+        }
+    }
+
+    Toast.makeText(
+        context,
+        "${bank.name} тиркемеси табылган жок",
+        Toast.LENGTH_SHORT
+    ).show()
+}
+
 internal fun transferViaBankApp(
     context: Context,
     bank: PaymentBankItem,

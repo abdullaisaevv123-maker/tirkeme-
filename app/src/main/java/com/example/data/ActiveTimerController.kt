@@ -2,6 +2,8 @@ package com.example.data
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -37,7 +39,8 @@ data class FloatingTimerSnapshot(
     val steps: List<TimerStepSpec> = emptyList(),
     val customExerciseId: String = "",
     val isBreathing: Boolean = false,
-    val onOpenFullScreen: Boolean = false
+    val onOpenFullScreen: Boolean = false,
+    val soundEnabled: Boolean = true
 ) {
     val progress: Float
         get() = ((totalSeconds - secondsLeft).toFloat() / totalSeconds.coerceAtLeast(1).toFloat())
@@ -75,6 +78,33 @@ object ActiveTimerController {
     const val ACTION_RESTART = "com.example.timer.ACTION_RESTART"
     const val ACTION_NEXT = "com.example.timer.ACTION_NEXT"
     const val ACTION_CLOSE = "com.example.timer.ACTION_CLOSE"
+    const val ACTION_TOGGLE_SOUND = "com.example.timer.ACTION_TOGGLE_SOUND"
+
+    private fun playToneCue(toneType: Int, durationMs: Int = 140) {
+        if (!_state.value.soundEnabled) return
+        scope.launch(Dispatchers.Default) {
+            runCatching {
+                val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 85)
+                try {
+                    tg.startTone(toneType, durationMs)
+                    delay((durationMs + 40).toLong())
+                } finally {
+                    tg.release()
+                }
+            }
+        }
+    }
+
+    fun toggleSound(context: Context? = null) {
+        _state.update { it.copy(soundEnabled = !it.soundEnabled) }
+        if (context != null && _state.value.isActive) {
+            syncServiceNotificationOnly(context.applicationContext)
+        }
+    }
+
+    fun setSoundEnabled(enabled: Boolean) {
+        _state.update { it.copy(soundEnabled = enabled) }
+    }
 
     fun startOrUpdateBuiltIn(
         context: Context,
@@ -99,7 +129,8 @@ object ActiveTimerController {
             isRunning = isRunning,
             isCompleted = isCompleted,
             isCustomInterval = false,
-            isBreathing = isBreathing
+            isBreathing = isBreathing,
+            soundEnabled = _state.value.soundEnabled
         )
         syncService(context)
     }
@@ -127,7 +158,8 @@ object ActiveTimerController {
             isCompleted = false,
             isCustomInterval = true,
             steps = safeSteps,
-            customExerciseId = exerciseId
+            customExerciseId = exerciseId,
+            soundEnabled = _state.value.soundEnabled
         )
         startInternalTicker(context.applicationContext)
         syncService(context)
@@ -157,6 +189,7 @@ object ActiveTimerController {
             ACTION_RESTART -> resetCurrent(context)
             ACTION_NEXT -> skipForward(context)
             ACTION_CLOSE -> dismiss(context)
+            ACTION_TOGGLE_SOUND -> toggleSound(context)
         }
     }
 
@@ -243,7 +276,11 @@ object ActiveTimerController {
                 val st = _state.value
                 if (!st.isActive || !st.isCustomInterval || !st.isRunning || st.isCompleted) break
                 if (st.secondsLeft > 1) {
-                    _state.update { it.copy(secondsLeft = it.secondsLeft - 1) }
+                    val nextSec = st.secondsLeft - 1
+                    _state.update { it.copy(secondsLeft = nextSec) }
+                    if (nextSec in 1..3) {
+                        playToneCue(ToneGenerator.TONE_PROP_BEEP, 120)
+                    }
                     syncServiceNotificationOnly(appContext)
                 } else {
                     val steps = st.steps
@@ -259,9 +296,11 @@ object ActiveTimerController {
                                 totalSeconds = nextTotal
                             )
                         }
+                        playToneCue(ToneGenerator.TONE_PROP_BEEP2, 260)
                         syncServiceNotificationOnly(appContext)
                     } else {
                         _state.update { it.copy(secondsLeft = 0, isRunning = false, isCompleted = true) }
+                        playToneCue(ToneGenerator.TONE_PROP_ACK, 420)
                         onCustomCompleted?.invoke(
                             st.customExerciseId,
                             steps.sumOf { it.durationSec.coerceAtLeast(1) },

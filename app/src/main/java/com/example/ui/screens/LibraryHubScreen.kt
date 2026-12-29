@@ -504,10 +504,11 @@ fun LibraryHubScreen(
                     onDeleteMeasurement = onDeleteMeasurement,
                     onDeleteCourse = onDeleteCourse,
                     allPdfs = visibleSharedPdfs,
-                    allVideos = longVideos,
+                    allVideos = uiState.sharedVideos,
                     allAudios = audios,
                     allRecipes = recipes,
                     allExercises = exercises,
+                    ensureAudioCached = ensureAudioCached,
                     activeCourseModules = activeCourseModules,
                     onObserveCourseModules = onObserveCourseModules,
                     onOpenModuleTarget = onOpenModuleTarget,
@@ -1004,8 +1005,6 @@ private fun LongVideoPlayerScreen(
     var progress by remember(video.id) { mutableFloatStateOf(0f) }
     var errorMsg by remember(video.id) { mutableStateOf<String?>(null) }
     var showComments by remember { mutableStateOf(false) }
-    var playbackSpeed by remember(video.id) { mutableFloatStateOf(1f) }
-    var showSpeedDialog by remember { mutableStateOf(false) }
     var isFullscreen by remember(video.id) { mutableStateOf(false) }
 
     BackHandler {
@@ -1016,16 +1015,15 @@ private fun LongVideoPlayerScreen(
         }
     }
 
-    // Apply landscape + immersive system bars when fullscreen is active, restore portrait on exit
+    // Fullscreen stays vertical when phone is held upright and rotates naturally only when tilted horizontally!
     DisposableEffect(activity, isFullscreen) {
         val win = activity?.window
         val controller = win?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         if (isFullscreen) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller?.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             controller?.show(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
@@ -1075,10 +1073,6 @@ private fun LongVideoPlayerScreen(
         exoPlayer.setMediaItem(MediaItem.fromUri(playbackUri))
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
-    }
-
-    LaunchedEffect(exoPlayer, playbackSpeed) {
-        exoPlayer.setPlaybackSpeed(playbackSpeed)
     }
 
     DisposableEffect(exoPlayer, video.id) {
@@ -1209,43 +1203,23 @@ private fun LongVideoPlayerScreen(
                 }
             }
 
-            // Sleek Gear (settings/speed) + Fullscreen square buttons overlaid cleanly at top-right corner
-            Row(
+            // Clean Fullscreen toggle button only (no extra Gear button)
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.55f),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(10.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.55f)
+                IconButton(
+                    onClick = { isFullscreen = !isFullscreen },
+                    modifier = Modifier.testTag("video_fullscreen_toggle_btn")
                 ) {
-                    IconButton(
-                        onClick = { showSpeedDialog = true },
-                        modifier = Modifier.testTag("video_settings_gear_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = "Ылдамдык жөндөө",
-                            tint = Color.White
-                        )
-                    }
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.55f)
-                ) {
-                    IconButton(
-                        onClick = { isFullscreen = !isFullscreen },
-                        modifier = Modifier.testTag("video_fullscreen_toggle_btn")
-                    ) {
-                        Icon(
-                            imageVector = if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-                            contentDescription = if (isFullscreen) "Кичирейтүү" else "Толук экран",
-                            tint = Color.White
-                        )
-                    }
+                    Icon(
+                        imageVector = if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                        contentDescription = if (isFullscreen) "Кичирейтүү" else "Толук экран",
+                        tint = Color.White
+                    )
                 }
             }
         }
@@ -1345,58 +1319,6 @@ private fun LongVideoPlayerScreen(
                 }
             }
         }
-    }
-
-    if (showSpeedDialog) {
-        val speeds = listOf(0.5f to "0.5×", 0.75f to "0.75×", 1f to "1× (Кадимки)", 1.25f to "1.25×", 1.5f to "1.5×", 2f to "2×")
-        AlertDialog(
-            onDismissRequest = { showSpeedDialog = false },
-            icon = { Icon(Icons.Outlined.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-            title = { Text("Ылдамдык") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    speeds.forEach { (value, label) ->
-                        val selected = kotlin.math.abs(playbackSpeed - value) < 0.01f
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    playbackSpeed = value
-                                    showSpeedDialog = false
-                                }
-                                .testTag("video_speed_option_$value")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
-                                if (selected) {
-                                    PillBadge(
-                                        text = "✓",
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showSpeedDialog = false }) { Text(s.cancel) }
-            }
-        )
     }
 
     if (showComments) {

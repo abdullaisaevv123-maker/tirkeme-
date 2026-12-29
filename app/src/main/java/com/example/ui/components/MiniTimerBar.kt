@@ -23,6 +23,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.VolumeOff
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,6 +58,7 @@ fun MiniTimerBar(
     onRestart: () -> Unit,
     onNext: () -> Unit,
     onEnterPip: () -> Unit,
+    onToggleSound: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -83,7 +86,7 @@ fun MiniTimerBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 0.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Live countdown pill
@@ -96,7 +99,7 @@ fun MiniTimerBar(
                         text = snapshot.formattedTime,
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
@@ -106,7 +109,7 @@ fun MiniTimerBar(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = snapshot.stepTitle.ifBlank { snapshot.title },
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -126,6 +129,25 @@ fun MiniTimerBar(
                 }
 
                 IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("mini_timer_close_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Жабуу",
+                        tint = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.72f),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                IconButton(
                     onClick = onRestart,
                     modifier = Modifier.testTag("mini_timer_restart_btn")
                 ) {
@@ -143,7 +165,7 @@ fun MiniTimerBar(
                         imageVector = if (snapshot.isRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (snapshot.isRunning) "Пауза" else "Старт",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                 }
                 if (snapshot.stepCount > 1) {
@@ -159,24 +181,24 @@ fun MiniTimerBar(
                     }
                 }
                 IconButton(
+                    onClick = onToggleSound,
+                    modifier = Modifier.testTag("mini_timer_sound_btn")
+                ) {
+                    Icon(
+                        imageVector = if (snapshot.soundEnabled) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
+                        contentDescription = if (snapshot.soundEnabled) "Үндү өчүрүү" else "Үндү күйгүзүү",
+                        tint = if (snapshot.soundEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.45f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
                     onClick = onEnterPip,
                     modifier = Modifier.testTag("mini_timer_pip_btn")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.PictureInPictureAlt,
                         contentDescription = "Мини-терезе",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.testTag("mini_timer_close_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Жабуу",
-                        tint = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.72f),
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }

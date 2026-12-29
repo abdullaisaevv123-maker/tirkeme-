@@ -939,8 +939,14 @@ private fun IntervalExerciseTimerScreen(
     }
     var isRunning by remember(exercise.id) { mutableStateOf(if (isMineActive) controllerSnap.isRunning else true) }
     var isFinished by remember(exercise.id) { mutableStateOf(if (isMineActive) controllerSnap.isCompleted else false) }
-    var soundOn by remember { mutableStateOf(soundEnabledDefault) }
+    val soundOn = controllerSnap.soundEnabled
     var vibOn by remember { mutableStateOf(vibrationEnabledDefault) }
+
+    LaunchedEffect(exercise.id, soundEnabledDefault) {
+        if (!isMineActive) {
+            com.example.data.ActiveTimerController.setSoundEnabled(soundEnabledDefault)
+        }
+    }
 
     val currentStep = steps[currentIdx.coerceIn(0, steps.lastIndex)]
     val totalStepSec = currentStep.durationSec.coerceAtLeast(1)
@@ -976,13 +982,7 @@ private fun IntervalExerciseTimerScreen(
         onDispose { view.keepScreenOn = false }
     }
 
-    fun cue(finalCue: Boolean) {
-        if (soundOn) {
-            runCatching {
-                val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 85)
-                tg.startTone(if (finalCue) ToneGenerator.TONE_PROP_ACK else ToneGenerator.TONE_PROP_BEEP, if (finalCue) 450 else 180)
-            }
-        }
+    fun vibrateCue(finalCue: Boolean) {
         if (vibOn) {
             runCatching {
                 val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1001,11 +1001,22 @@ private fun IntervalExerciseTimerScreen(
         }
     }
 
-    // Wire completion callback + cues once while screen is alive
+    fun manualFinishCue() {
+        if (soundOn) {
+            runCatching {
+                val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 85)
+                tg.startTone(ToneGenerator.TONE_PROP_ACK, 420)
+                view.postDelayed({ runCatching { tg.release() } }, 600L)
+            }
+        }
+        vibrateCue(finalCue = true)
+    }
+
+    // Wire completion callback + vibration once while screen is alive (audio cue is played by ActiveTimerController)
     DisposableEffect(exercise.id) {
         com.example.data.ActiveTimerController.onCustomCompleted = { completedId, totalSec, stepsCount ->
             if (completedId == exercise.id) {
-                cue(finalCue = true)
+                vibrateCue(finalCue = true)
                 onCompleted(totalSec, stepsCount)
             }
         }
@@ -1034,8 +1045,15 @@ private fun IntervalExerciseTimerScreen(
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
-                    IconButton(onClick = { soundOn = !soundOn }) {
-                        Icon(if (soundOn) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff, contentDescription = null)
+                    IconButton(
+                        onClick = { com.example.data.ActiveTimerController.toggleSound(context) },
+                        modifier = Modifier.testTag("interval_timer_sound_btn")
+                    ) {
+                        Icon(
+                            if (soundOn) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
+                            contentDescription = if (soundOn) "Үндү өчүрүү" else "Үндү күйгүзүү",
+                            tint = if (soundOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        )
                     }
                     IconButton(onClick = { vibOn = !vibOn }) {
                         Icon(
@@ -1246,7 +1264,7 @@ private fun IntervalExerciseTimerScreen(
                                             com.example.data.ActiveTimerController.ACTION_NEXT
                                         )
                                     } else {
-                                        cue(finalCue = true)
+                                        manualFinishCue()
                                         com.example.data.ActiveTimerController.dismiss(context)
                                         isRunning = false
                                         isFinished = true
@@ -1285,7 +1303,8 @@ private fun IntervalExerciseTimerScreen(
 
                     Button(
                         onClick = {
-                            cue(finalCue = true)
+                            manualFinishCue()
+                            com.example.data.ActiveTimerController.dismiss(context)
                             isRunning = false
                             isFinished = true
                             val elapsed = steps.take(currentIdx).sumOf { it.durationSec.coerceAtLeast(1) } +

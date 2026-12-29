@@ -34,6 +34,8 @@ import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.VolumeOff
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -60,6 +62,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.ActiveTimerController
 import com.example.data.AppLanguage
 import com.example.data.BreathingPhase
 import com.example.data.LocalAppStrings
@@ -87,6 +91,7 @@ fun TimerScreen(
 
     // Keep screen awake during active workout/breathing timer
     val context = LocalContext.current
+    val timerSnap by ActiveTimerController.state.collectAsStateWithLifecycle()
     DisposableEffect(Unit) {
         val window = (context as? Activity)?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -128,6 +133,23 @@ fun TimerScreen(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (timerSnap.soundEnabled) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                    ) {
+                        IconButton(
+                            onClick = { ActiveTimerController.toggleSound(context) },
+                            modifier = Modifier.testTag("timer_sound_button")
+                        ) {
+                            Icon(
+                                if (timerSnap.soundEnabled) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
+                                contentDescription = if (timerSnap.soundEnabled) "Үндү өчүрүү" else "Үндү күйгүзүү",
+                                tint = if (timerSnap.soundEnabled) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)

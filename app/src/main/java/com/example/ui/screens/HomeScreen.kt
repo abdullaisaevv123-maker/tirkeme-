@@ -34,10 +34,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
@@ -86,8 +89,10 @@ import com.example.data.LocalNewsStrings
 import com.example.data.LocalV2Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.NewsItem
+import com.example.data.VideoCommentItem
 import com.example.ui.MainUiState
 import com.example.ui.components.PillBadge
+import com.example.ui.components.VideoCommentsSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -109,6 +114,14 @@ fun HomeScreen(
     latestNews: NewsItem? = null,
     hasUnreadNews: Boolean = false,
     isAdmin: Boolean = false,
+    currentUserId: String = "",
+    articleLikesMap: Map<String, Set<String>> = emptyMap(),
+    activeArticleComments: List<VideoCommentItem> = emptyList(),
+    onEnsureArticleLikesLoaded: (String) -> Unit = {},
+    onObserveArticleSocial: (String) -> Unit = {},
+    onToggleArticleLike: (articleId: String, currentlyLiked: Boolean) -> Unit = { _, _ -> },
+    onAddArticleComment: (articleId: String, text: String) -> Unit = { _, _ -> },
+    onDeleteArticleComment: (articleId: String, comment: VideoCommentItem) -> Unit = { _, _ -> },
     onAdminAddArticle: () -> Unit = {},
     onOpenWallet: () -> Unit,
     onOpenNews: () -> Unit,
@@ -124,140 +137,27 @@ fun HomeScreen(
     val greetingName = uiState.prefs.displayName.ifBlank { userDisplayName.ifBlank { ex.homeDefaultName } }
 
     var activeArticle by remember { mutableStateOf<ArticleItem?>(null) }
+    var commentsArticleId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(activeArticle != null) {
         onArticleOpenChanged(activeArticle != null)
+    }
+    LaunchedEffect(activeArticle?.id) {
+        activeArticle?.id?.let { onObserveArticleSocial(it) }
+    }
+    LaunchedEffect(commentsArticleId) {
+        commentsArticleId?.let { onObserveArticleSocial(it) }
     }
     DisposableEffect(Unit) {
         onDispose { onArticleOpenChanged(false) }
     }
 
-    activeArticle?.let { article ->
-        BackHandler { activeArticle = null }
-        val bmp by rememberBase64Bitmap(article.coverThumbBase64)
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = article.title,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = { activeArticle = null }) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
-                        }
-                    }
-                )
-            }
-        ) { pad ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
-                    .padding(pad)
-                    .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                val decoded = bmp
-                if (decoded != null && !decoded.isRecycled) {
-                    val ratio = (decoded.width.toFloat() / decoded.height.coerceAtLeast(1).toFloat()).coerceIn(0.6f, 2.2f)
-                    Image(
-                        bitmap = decoded.asImageBitmap(),
-                        contentDescription = article.title,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(ratio)
-                            .clip(RoundedCornerShape(20.dp))
-                    )
-                }
-                Text(
-                    text = article.title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                if (article.subtitle.isNotBlank()) {
-                    Text(
-                        text = article.subtitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                Text(
-                    text = article.body,
-                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp)
-                )
-                if (article.linkedType.isNotBlank() && article.linkedItemId.isNotBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                val type = article.linkedType
-                                val id = article.linkedItemId
-                                activeArticle = null
-                                onOpenArticleTarget(type, id)
-                            }
-                            .testTag("article_read_more_link")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Дагы да кененирээк ушул жакта",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Button(
-                                onClick = {
-                                    val type = article.linkedType
-                                    val id = article.linkedItemId
-                                    activeArticle = null
-                                    onOpenArticleTarget(type, id)
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                            ) {
-                                Text(
-                                    text = article.linkedItemTitle.takeIf { it.isNotBlank() }
-                                        ?.let { "${linkedLabel(article.linkedType, v2)}: $it" }
-                                        ?: linkedLabel(article.linkedType, v2),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return
-    }
-
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(
             top = contentPadding.calculateTopPadding() + 10.dp,
             bottom = contentPadding.calculateBottomPadding() + 104.dp
@@ -544,9 +444,14 @@ fun HomeScreen(
             }
         } else {
             items(articles, key = { it.id }) { article ->
+                LaunchedEffect(article.id) {
+                    onEnsureArticleLikesLoaded(article.id)
+                }
                 val bmp by rememberBase64Bitmap(article.coverThumbBase64)
                 val authorLabel = article.authorName.ifBlank { "Chempion Men" }
                 val hasLink = article.linkedType.isNotBlank() && article.linkedItemId.isNotBlank()
+                val likesSet = articleLikesMap[article.id].orEmpty()
+                val isLiked = currentUserId.isNotBlank() && likesSet.contains(currentUserId)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -632,40 +537,81 @@ fun HomeScreen(
                         )
                     }
 
-                    // Clean Action Bar (real actions only — read article & open linked resource)
+                    // Action Bar: Like, Comment, Read Article, Open Linked Resource
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { activeArticle = article }
-                                .padding(horizontal = 6.dp, vertical = 10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Outlined.MenuBook,
-                                contentDescription = "Толук окуу",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Толук окуу",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onToggleArticleLike(article.id, isLiked) }
+                                    .padding(horizontal = 10.dp, vertical = 12.dp)
+                                    .testTag("article_like_btn_${article.id}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Лайк",
+                                    tint = if (isLiked) Color(0xFFE11D48) else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                if (likesSet.isNotEmpty()) {
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = likesSet.size.toString(),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isLiked) Color(0xFFE11D48) else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onObserveArticleSocial(article.id)
+                                        commentsArticleId = article.id
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 12.dp)
+                                    .testTag("article_comment_btn_${article.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = v2.videoCommentsTitle,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { activeArticle = article }
+                                    .padding(horizontal = 8.dp, vertical = 12.dp)
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Outlined.MenuBook,
+                                    contentDescription = "Толук окуу",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
                         }
                         if (hasLink) {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
                                 color = MaterialTheme.colorScheme.primaryContainer,
                                 modifier = Modifier
+                                    .padding(end = 6.dp)
                                     .clickable { onOpenArticleTarget(article.linkedType, article.linkedItemId) }
                                     .padding(vertical = 4.dp)
                             ) {
@@ -741,6 +687,212 @@ fun HomeScreen(
         }
     }
 
+        // Overlay full article reader ABOVE the always-mounted LazyColumn so back returns to exact pixel scroll position!
+        activeArticle?.let { article ->
+            BackHandler { activeArticle = null }
+            val bmp by rememberBase64Bitmap(article.coverThumbBase64)
+            val likesSet = articleLikesMap[article.id].orEmpty()
+            val isLiked = currentUserId.isNotBlank() && likesSet.contains(currentUserId)
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                topBar = {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = article.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        },
+                        navigationIcon = {
+                            IconButton(
+                                onClick = { activeArticle = null },
+                                modifier = Modifier.testTag("article_reader_back_btn")
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Артка")
+                            }
+                        }
+                    )
+                }
+            ) { pad ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .padding(pad)
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .padding(bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    val decoded = bmp
+                    if (decoded != null && !decoded.isRecycled) {
+                        val ratio = (decoded.width.toFloat() / decoded.height.coerceAtLeast(1).toFloat()).coerceIn(0.6f, 2.2f)
+                        Image(
+                            bitmap = decoded.asImageBitmap(),
+                            contentDescription = article.title,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(ratio)
+                                .clip(RoundedCornerShape(20.dp))
+                        )
+                    }
+                    Text(
+                        text = article.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    if (article.subtitle.isNotBlank()) {
+                        Text(
+                            text = article.subtitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    // Interactive Like & Comment bar inside Article Reader
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onToggleArticleLike(article.id, isLiked) }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                                    .testTag("article_reader_like_btn"),
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Лайк",
+                                    tint = if (isLiked) Color(0xFFE11D48) else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (likesSet.isNotEmpty()) "${likesSet.size} Лайк" else "Лайк",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isLiked) Color(0xFFE11D48) else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { commentsArticleId = article.id }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                                    .testTag("article_reader_comment_btn"),
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = v2.videoCommentsTitle,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (activeArticleComments.isNotEmpty()) {
+                                        "${activeArticleComments.size} Коммент"
+                                    } else {
+                                        "Коммент"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = article.body,
+                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp)
+                    )
+                    if (article.linkedType.isNotBlank() && article.linkedItemId.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val type = article.linkedType
+                                    val id = article.linkedItemId
+                                    activeArticle = null
+                                    onOpenArticleTarget(type, id)
+                                }
+                                .testTag("article_read_more_link")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Дагы да кененирээк ушул жакта",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Button(
+                                    onClick = {
+                                        val type = article.linkedType
+                                        val id = article.linkedItemId
+                                        activeArticle = null
+                                        onOpenArticleTarget(type, id)
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                ) {
+                                    Text(
+                                        text = article.linkedItemTitle.takeIf { it.isNotBlank() }
+                                            ?.let { "${linkedLabel(article.linkedType, v2)}: $it" }
+                                            ?: linkedLabel(article.linkedType, v2),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        commentsArticleId?.let { targetArticleId ->
+            VideoCommentsSheet(
+                comments = activeArticleComments,
+                currentUserId = currentUserId,
+                isAdmin = isAdmin,
+                onSendComment = { text -> onAddArticleComment(targetArticleId, text) },
+                onDeleteComment = { comment -> onDeleteArticleComment(targetArticleId, comment) },
+                onDismiss = { commentsArticleId = null }
+            )
+        }
+    }
 }
 
 private fun linkedLabel(type: String, v2: com.example.data.V2Strings): String = when (type) {

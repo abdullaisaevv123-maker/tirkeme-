@@ -76,6 +76,7 @@ import com.example.data.SharedAudioItem
 import com.example.data.SharedCourseItem
 import com.example.data.SharedPdfItem
 import com.example.data.SharedVideoItem
+import java.io.File
 import com.example.data.UploadContentType
 import com.example.ui.MainUiState
 import com.example.ui.components.PillBadge
@@ -107,6 +108,7 @@ fun TrainingScreen(
     allAudios: List<SharedAudioItem> = emptyList(),
     allRecipes: List<RecipeItem> = emptyList(),
     allExercises: List<ExerciseTimerItem> = emptyList(),
+    ensureAudioCached: suspend (SharedAudioItem, (Float) -> Unit) -> Result<File> = { _, _ -> Result.failure(IllegalStateException()) },
     activeCourseModules: List<CourseModuleItem> = emptyList(),
     onObserveCourseModules: (String?) -> Unit = {},
     onOpenModuleTarget: (itemType: String, linkedItemId: String) -> Unit = { _, _ -> },
@@ -140,6 +142,7 @@ fun TrainingScreen(
             allAudios = allAudios,
             allRecipes = allRecipes,
             allExercises = allExercises,
+            ensureAudioCached = ensureAudioCached,
             onOpenModuleTarget = onOpenModuleTarget,
             onAddModule = onAddCourseModule,
             onReorderModules = onReorderCourseModules,

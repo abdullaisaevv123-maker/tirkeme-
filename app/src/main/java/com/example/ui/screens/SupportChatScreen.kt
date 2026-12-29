@@ -85,6 +85,7 @@ import com.example.ui.components.ChatTopUpStep
 import com.example.ui.components.PillBadge
 import com.example.ui.components.SupportTopUpFlowBubbles
 import com.example.ui.components.VoiceMessageBubblePlayer
+import com.example.ui.components.openBankAppDirectly
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -234,11 +235,11 @@ fun SupportChatScreen(
                         pendingPhotoUri?.let { uri ->
                             ChatPendingPhotoBar(
                                 photoUri = uri,
-                                sendLabel = if (flowState.step == ChatTopUpStep.SHOW_QR) v4.chatFlowSendReceiptBtn else sp.supportSendBtn,
+                                sendLabel = if (flowState.step == ChatTopUpStep.WAIT_RECEIPT) v4.chatFlowSendReceiptBtn else sp.supportSendBtn,
                                 cancelContentDescription = s.cancel,
                                 onConfirmSend = {
                                     pendingPhotoUri = null
-                                    if (flowState.step == ChatTopUpStep.SHOW_QR) {
+                                    if (flowState.step == ChatTopUpStep.WAIT_RECEIPT) {
                                         onSubmitTopUpReceipt(flowState.selectedBank, flowState.amountKgs, uri)
                                     } else {
                                         onSendPhoto(uri)
@@ -492,7 +493,9 @@ fun SupportChatScreen(
                                     draft = ""
                                 },
                                 onSelectBank = { bank ->
-                                    flowState = flowState.copy(step = ChatTopUpStep.SHOW_QR, selectedBank = bank)
+                                    val amt = flowState.amountKgs
+                                    flowState = flowState.copy(step = ChatTopUpStep.WAIT_RECEIPT, selectedBank = bank)
+                                    openBankAppDirectly(context = context, bank = bank, amountKgs = amt)
                                 },
                                 onSubmitReceiptUri = { uri ->
                                     onSubmitTopUpReceipt(flowState.selectedBank, flowState.amountKgs, uri)

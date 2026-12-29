@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,25 +31,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
-import androidx.compose.material.icons.outlined.ArrowDownward
-import androidx.compose.material.icons.outlined.ArrowUpward
-import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.RestaurantMenu
-import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,22 +57,29 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.data.CourseModuleItem
 import com.example.data.ExerciseTimerItem
 import com.example.data.LocalAppStrings
@@ -83,14 +88,27 @@ import com.example.data.SharedAudioItem
 import com.example.data.SharedCourseItem
 import com.example.data.SharedPdfItem
 import com.example.data.SharedVideoItem
-import com.example.ui.components.PillBadge
+import com.example.ui.components.CourseArticleBlock
+import com.example.ui.components.CourseAudioBlock
+import com.example.ui.components.CourseExerciseBlock
+import com.example.ui.components.CoursePdfBlock
+import com.example.ui.components.CourseRecipeBlock
+import com.example.ui.components.CourseSectionHeader
+import com.example.ui.components.CourseVideoBlock
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
 
 /**
- * Full-screen modular Training Course screen:
- * - Shows full uncropped cover image, description, and instructions
- * - Shows ordered modules: ARTICLE, PDF, VIDEO, AUDIO, RECIPE, EXERCISE
- * - Admins get a `+` button to add any module type + ↑/↓ arrows to set exact order + delete
- * - Regular users see only clean ordered content with zero admin controls!
+ * Editorial Magazine-Style Training Course Detail Screen.
+ * Sections flow cleanly top-to-bottom separated by crisp divider lines ("сызык"):
+ *   Hero Cover + Intro
+ *   1. Макала жана сүрөттөр (full inline photos + readable text)
+ *   2. Видеолор (real 16:9 thumbnail player cards)
+ *   3. Аудио (real inline interactive audio players)
+ *   4. Рецепттер (photo + divider + visible ingredients list + prep preview)
+ *   5. Көнүгүүлөр (step timeline + Start Timer button)
+ *   6. Китептер / PDF (portrait cover preview + Read button)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,6 +121,7 @@ fun TrainingCourseDetailScreen(
     allAudios: List<SharedAudioItem>,
     allRecipes: List<RecipeItem>,
     allExercises: List<ExerciseTimerItem>,
+    ensureAudioCached: suspend (SharedAudioItem, (Float) -> Unit) -> Result<File> = { _, _ -> Result.failure(IllegalStateException()) },
     onOpenModuleTarget: (itemType: String, linkedItemId: String) -> Unit,
     onAddModule: (
         courseId: String,
@@ -119,60 +138,121 @@ fun TrainingCourseDetailScreen(
 ) {
     BackHandler(onBack = onBack)
     val s = LocalAppStrings.current
+    val scope = rememberCoroutineScope()
     val coverBmp by rememberBase64Bitmap(course.imageThumbBase64)
     var showAddDialog by remember { mutableStateOf(false) }
-    var readingArticleModule by remember { mutableStateOf<CourseModuleItem?>(null) }
+    var inspectedPhoto by remember { mutableStateOf<Triple<String, String, String>?>(null) }
 
-    if (readingArticleModule != null) {
-        val mod = readingArticleModule!!
-        BackHandler { readingArticleModule = null }
-        val modBmp by rememberBase64Bitmap(mod.imageThumbBase64)
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text(mod.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold) },
-                    navigationIcon = {
-                        IconButton(onClick = { readingArticleModule = null }) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = s.back)
-                        }
-                    }
-                )
-            }
-        ) { pad ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(pad)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                    .padding(bottom = 100.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                val bmp = modBmp
-                if (bmp != null && !bmp.isRecycled) {
-                    val ratio = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.6f, 2.2f)
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = mod.title,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(18.dp))
-                    )
-                }
-                Text(mod.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
-                if (mod.description.isNotBlank()) {
-                    Text(mod.description, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                }
-                Text(mod.bodyText.ifBlank { mod.description }, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp))
+    // Inline Audio Player state
+    val mediaPlayer = remember { MediaPlayer() }
+    var activeAudioId by remember { mutableStateOf<String?>(null) }
+    var loadingAudioId by remember { mutableStateOf<String?>(null) }
+    var isAudioPlaying by remember { mutableStateOf(false) }
+    var audioPosMs by remember { mutableIntStateOf(0) }
+    var audioDurMs by remember { mutableIntStateOf(1) }
+    var audioLoadProgress by remember { mutableFloatStateOf(0f) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                if (mediaPlayer.isPlaying) mediaPlayer.stop()
+                mediaPlayer.release()
             }
         }
-        return
+    }
+
+    LaunchedEffect(isAudioPlaying, activeAudioId) {
+        while (isAudioPlaying && activeAudioId != null) {
+            runCatching {
+                audioPosMs = mediaPlayer.currentPosition
+                audioDurMs = mediaPlayer.duration.coerceAtLeast(1)
+            }
+            delay(300L)
+        }
+    }
+
+    val toggleAudioPlay: (SharedAudioItem) -> Unit = { audio ->
+        if (activeAudioId == audio.id) {
+            runCatching {
+                if (mediaPlayer.isPlaying) {
+                    mediaPlayer.pause()
+                    isAudioPlaying = false
+                } else {
+                    mediaPlayer.start()
+                    isAudioPlaying = true
+                }
+            }
+        } else {
+            scope.launch {
+                loadingAudioId = audio.id
+                audioLoadProgress = 0f
+                runCatching { mediaPlayer.reset() }
+                isAudioPlaying = false
+                val res = ensureAudioCached(audio) { p -> audioLoadProgress = p }
+                loadingAudioId = null
+                res.onSuccess { file ->
+                    runCatching {
+                        mediaPlayer.reset()
+                        mediaPlayer.setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .build()
+                        )
+                        mediaPlayer.setDataSource(file.absolutePath)
+                        mediaPlayer.setOnCompletionListener {
+                            isAudioPlaying = false
+                            audioPosMs = 0
+                        }
+                        mediaPlayer.prepare()
+                        audioDurMs = mediaPlayer.duration.coerceAtLeast(1)
+                        audioPosMs = 0
+                        activeAudioId = audio.id
+                        mediaPlayer.start()
+                        isAudioPlaying = true
+                    }
+                }.onFailure {
+                    // Fallback to Audio library screen if direct inline cache fails
+                    onOpenModuleTarget("AUDIO", audio.id)
+                }
+            }
+        }
+    }
+
+    // Group modules into clean ordered editorial sections
+    val articleModules = remember(modules) { modules.filter { it.itemType.equals("ARTICLE", true) } }
+    val videoModules = remember(modules) { modules.filter { it.itemType.equals("VIDEO", true) } }
+    val audioModules = remember(modules) { modules.filter { it.itemType.equals("AUDIO", true) } }
+    val recipeModules = remember(modules) { modules.filter { it.itemType.equals("RECIPE", true) } }
+    val exerciseModules = remember(modules) { modules.filter { it.itemType.equals("EXERCISE", true) } }
+    val pdfModules = remember(modules) { modules.filter { it.itemType.equals("PDF", true) } }
+
+    // Helper to reorder a single item inside its own section while keeping full course list consistent
+    fun moveWithinSection(section: List<CourseModuleItem>, idx: Int, delta: Int) {
+        val targetIdx = idx + delta
+        if (targetIdx !in section.indices) return
+        val a = section[idx]
+        val b = section[targetIdx]
+        val full = modules.toMutableList()
+        val posA = full.indexOfFirst { it.id == a.id }
+        val posB = full.indexOfFirst { it.id == b.id }
+        if (posA >= 0 && posB >= 0) {
+            full[posA] = b
+            full[posB] = a
+            onReorderModules(course.id, full)
+        }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(course.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        text = course.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.ExtraBold
+                    )
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("course_detail_back")) {
@@ -183,7 +263,7 @@ fun TrainingCourseDetailScreen(
                     if (isAdmin) {
                         IconButton(
                             onClick = { showAddDialog = true },
-                            modifier = Modifier.size(48.dp).testTag("course_add_module_fab")
+                            modifier = Modifier.testTag("course_add_module_fab")
                         ) {
                             Surface(
                                 shape = CircleShape,
@@ -194,7 +274,7 @@ fun TrainingCourseDetailScreen(
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Outlined.Add,
-                                        contentDescription = "Add module",
+                                        contentDescription = "Бөлүм кошуу",
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
@@ -213,12 +293,12 @@ fun TrainingCourseDetailScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Full uncropped course cover image
+            // HERO: Uncropped Course Cover Image
             val bmp = coverBmp
             if (bmp != null && !bmp.isRecycled) {
-                val ratio = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.6f, 2.2f)
+                val ratio = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.65f, 2.1f)
                 Image(
                     bitmap = bmp.asImageBitmap(),
                     contentDescription = course.title,
@@ -227,138 +307,351 @@ fun TrainingCourseDetailScreen(
                         .fillMaxWidth()
                         .aspectRatio(ratio)
                         .clip(RoundedCornerShape(22.dp))
+                        .clickable { inspectedPhoto = Triple(course.title, course.imageThumbBase64, course.imageUrl) }
+                )
+            } else if (course.imageUrl.isNotBlank()) {
+                AsyncImage(
+                    model = course.imageUrl,
+                    contentDescription = course.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable { inspectedPhoto = Triple(course.title, "", course.imageUrl) }
                 )
             }
 
-            Text(
-                text = course.title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.ExtraBold
-            )
+            // Title + Metadata line
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = course.title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (course.durationMinutes > 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "${course.durationMinutes} мүн",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    if (modules.isNotEmpty()) {
+                        Text(
+                            text = "${modules.size} материал",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
 
+            // Compact visual contents summary (clean inline icons, no ugly badges)
+            if (modules.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    val summaryParts = buildList {
+                        if (articleModules.isNotEmpty()) add(Triple(Icons.AutoMirrored.Outlined.Article, "${articleModules.size} макала", Color(0xFF7C3AED)))
+                        if (videoModules.isNotEmpty()) add(Triple(Icons.Outlined.VideoLibrary, "${videoModules.size} видео", Color(0xFFDC2626)))
+                        if (audioModules.isNotEmpty()) add(Triple(Icons.Outlined.Headphones, "${audioModules.size} аудио", Color(0xFF9333EA)))
+                        if (recipeModules.isNotEmpty()) add(Triple(Icons.Outlined.RestaurantMenu, "${recipeModules.size} рецепт", Color(0xFF059669)))
+                        if (exerciseModules.isNotEmpty()) add(Triple(Icons.Outlined.FitnessCenter, "${exerciseModules.size} көнүгүү", Color(0xFF2563EB)))
+                        if (pdfModules.isNotEmpty()) add(Triple(Icons.Outlined.PictureAsPdf, "${pdfModules.size} китеп", Color(0xFFD97706)))
+                    }
+                    items(summaryParts) { (icon, lbl, col) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(icon, contentDescription = null, tint = col, modifier = Modifier.size(16.dp))
+                            Text(lbl, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = col)
+                        }
+                    }
+                }
+            }
+
+            // Overview Article Text & Instructions with clean left vertical accent line ("сызык")
             if (course.summary.isNotBlank()) {
-                Text(course.summary, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp))
+                Text(
+                    text = course.summary,
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
             }
             if (course.instructions.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.5.dp)
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
                     Text(
                         text = course.instructions,
                         style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
-                        modifier = Modifier.padding(14.dp)
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            if (modules.isNotEmpty() || isAdmin) {
-                Text(
-                    text = "Курс программасы (${modules.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.padding(top = 6.dp)
+            // 1. МАКАЛА ЖАНА СҮРӨТТӨР
+            if (articleModules.isNotEmpty()) {
+                CourseSectionHeader(
+                    title = "Макала жана сүрөттөр",
+                    count = articleModules.size,
+                    icon = Icons.AutoMirrored.Outlined.Article,
+                    accentColor = Color(0xFF7C3AED)
                 )
+                articleModules.forEachIndexed { idx, mod ->
+                    CourseArticleBlock(
+                        module = mod,
+                        isAdmin = isAdmin,
+                        canMoveUp = idx > 0,
+                        canMoveDown = idx < articleModules.lastIndex,
+                        onInspectPhoto = { t, b64, url -> inspectedPhoto = Triple(t, b64, url) },
+                        onMoveUp = { moveWithinSection(articleModules, idx, -1) },
+                        onMoveDown = { moveWithinSection(articleModules, idx, +1) },
+                        onDelete = { onDeleteModule(course.id, mod.id) }
+                    )
+                    if (idx < articleModules.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    }
+                }
             }
 
-            if (modules.isEmpty() && isAdmin) {
+            // 2. ВИДЕОЛОР
+            if (videoModules.isNotEmpty()) {
+                CourseSectionHeader(
+                    title = "Видеолор",
+                    count = videoModules.size,
+                    icon = Icons.Outlined.VideoLibrary,
+                    accentColor = Color(0xFFDC2626)
+                )
+                videoModules.forEachIndexed { idx, mod ->
+                    val linkedVideo = allVideos.find { it.id == mod.linkedItemId }
+                    CourseVideoBlock(
+                        module = mod,
+                        video = linkedVideo,
+                        isAdmin = isAdmin,
+                        canMoveUp = idx > 0,
+                        canMoveDown = idx < videoModules.lastIndex,
+                        onPlay = { onOpenModuleTarget("VIDEO", mod.linkedItemId) },
+                        onMoveUp = { moveWithinSection(videoModules, idx, -1) },
+                        onMoveDown = { moveWithinSection(videoModules, idx, +1) },
+                        onDelete = { onDeleteModule(course.id, mod.id) }
+                    )
+                }
+            }
+
+            // 3. АУДИО
+            if (audioModules.isNotEmpty()) {
+                CourseSectionHeader(
+                    title = "Аудио",
+                    count = audioModules.size,
+                    icon = Icons.Outlined.Headphones,
+                    accentColor = Color(0xFF9333EA)
+                )
+                audioModules.forEachIndexed { idx, mod ->
+                    val linkedAudio = allAudios.find { it.id == mod.linkedItemId }
+                    val isThisActive = linkedAudio != null && activeAudioId == linkedAudio.id
+                    CourseAudioBlock(
+                        module = mod,
+                        audio = linkedAudio,
+                        isPlaying = isThisActive && isAudioPlaying,
+                        isLoading = linkedAudio != null && loadingAudioId == linkedAudio.id,
+                        progressFraction = if (isThisActive) (audioPosMs.toFloat() / audioDurMs.coerceAtLeast(1).toFloat()) else 0f,
+                        loadProgress = audioLoadProgress,
+                        positionMs = if (isThisActive) audioPosMs else 0,
+                        durationMs = if (isThisActive) audioDurMs else (linkedAudio?.durationSec ?: 0) * 1000,
+                        isAdmin = isAdmin,
+                        canMoveUp = idx > 0,
+                        canMoveDown = idx < audioModules.lastIndex,
+                        onTogglePlay = {
+                            if (linkedAudio != null) toggleAudioPlay(linkedAudio)
+                            else onOpenModuleTarget("AUDIO", mod.linkedItemId)
+                        },
+                        onMoveUp = { moveWithinSection(audioModules, idx, -1) },
+                        onMoveDown = { moveWithinSection(audioModules, idx, +1) },
+                        onDelete = { onDeleteModule(course.id, mod.id) }
+                    )
+                }
+            }
+
+            // 4. РЕЦЕПТТЕР
+            if (recipeModules.isNotEmpty()) {
+                CourseSectionHeader(
+                    title = "Рецепттер",
+                    count = recipeModules.size,
+                    icon = Icons.Outlined.RestaurantMenu,
+                    accentColor = Color(0xFF059669)
+                )
+                recipeModules.forEachIndexed { idx, mod ->
+                    val linkedRecipe = allRecipes.find { it.id == mod.linkedItemId }
+                    CourseRecipeBlock(
+                        module = mod,
+                        recipe = linkedRecipe,
+                        isAdmin = isAdmin,
+                        canMoveUp = idx > 0,
+                        canMoveDown = idx < recipeModules.lastIndex,
+                        onInspectPhoto = { t, b64, url -> inspectedPhoto = Triple(t, b64, url) },
+                        onOpenFullRecipe = { onOpenModuleTarget("RECIPE", mod.linkedItemId) },
+                        onMoveUp = { moveWithinSection(recipeModules, idx, -1) },
+                        onMoveDown = { moveWithinSection(recipeModules, idx, +1) },
+                        onDelete = { onDeleteModule(course.id, mod.id) }
+                    )
+                }
+            }
+
+            // 5. КӨНҮГҮҮЛӨР
+            if (exerciseModules.isNotEmpty()) {
+                CourseSectionHeader(
+                    title = "Көнүгүүлөр",
+                    count = exerciseModules.size,
+                    icon = Icons.Outlined.FitnessCenter,
+                    accentColor = Color(0xFF2563EB)
+                )
+                exerciseModules.forEachIndexed { idx, mod ->
+                    val linkedEx = allExercises.find { it.id == mod.linkedItemId }
+                    CourseExerciseBlock(
+                        module = mod,
+                        exercise = linkedEx,
+                        isAdmin = isAdmin,
+                        canMoveUp = idx > 0,
+                        canMoveDown = idx < exerciseModules.lastIndex,
+                        onStartTimer = { onOpenModuleTarget("EXERCISE", mod.linkedItemId) },
+                        onMoveUp = { moveWithinSection(exerciseModules, idx, -1) },
+                        onMoveDown = { moveWithinSection(exerciseModules, idx, +1) },
+                        onDelete = { onDeleteModule(course.id, mod.id) }
+                    )
+                }
+            }
+
+            // 6. КИТЕПТЕР / PDF
+            if (pdfModules.isNotEmpty()) {
+                CourseSectionHeader(
+                    title = "Китептер",
+                    count = pdfModules.size,
+                    icon = Icons.Outlined.PictureAsPdf,
+                    accentColor = Color(0xFFD97706)
+                )
+                pdfModules.forEachIndexed { idx, mod ->
+                    val linkedPdf = allPdfs.find { it.id == mod.linkedItemId }
+                    CoursePdfBlock(
+                        module = mod,
+                        pdf = linkedPdf,
+                        isAdmin = isAdmin,
+                        canMoveUp = idx > 0,
+                        canMoveDown = idx < pdfModules.lastIndex,
+                        onOpenPdf = { onOpenModuleTarget("PDF", mod.linkedItemId) },
+                        onMoveUp = { moveWithinSection(pdfModules, idx, -1) },
+                        onMoveDown = { moveWithinSection(pdfModules, idx, +1) },
+                        onDelete = { onDeleteModule(course.id, mod.id) }
+                    )
+                }
+            }
+
+            // Empty State
+            if (modules.isEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Төмөнкү + баскычы аркылуу макала, PDF, видео, аудио, рецепт же көнүгүү кошуңуз.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            }
-
-            modules.forEachIndexed { idx, mod ->
-                val (icon, label, tint) = moduleVisuals(mod.itemType)
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            if (mod.itemType == "ARTICLE" && mod.linkedItemId.isBlank()) {
-                                readingArticleModule = mod
-                            } else {
-                                onOpenModuleTarget(mod.itemType, mod.linkedItemId)
-                            }
-                        }
-                        .testTag("course_module_${mod.id}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = tint.copy(alpha = 0.14f),
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            PillBadge(text = label, containerColor = tint.copy(alpha = 0.14f), contentColor = tint)
-                            Text(
-                                text = mod.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (mod.description.isNotBlank()) {
-                                Text(
-                                    text = mod.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        Text(
+                            text = if (isAdmin) {
+                                "Бул курска макала + сүрөт, видео, аудио, рецепт же көнүгүү кошуңуз — алар өз-өзүнчө кооз сызыктар менен бөлүнүп көрсөтүлөт."
+                            } else {
+                                "Курстун материалдары даярдалууда."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         if (isAdmin) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Row {
-                                    if (idx > 0) {
-                                        IconButton(onClick = {
-                                            val next = modules.toMutableList()
-                                            val item = next.removeAt(idx)
-                                            next.add(idx - 1, item)
-                                            onReorderModules(course.id, next)
-                                        }) {
-                                            Icon(Icons.Outlined.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                    if (idx < modules.lastIndex) {
-                                        IconButton(onClick = {
-                                            val next = modules.toMutableList()
-                                            val item = next.removeAt(idx)
-                                            next.add(idx + 1, item)
-                                            onReorderModules(course.id, next)
-                                        }) {
-                                            Icon(Icons.Outlined.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                }
-                                IconButton(onClick = { onDeleteModule(course.id, mod.id) }) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = s.delete, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                                }
+                            Button(
+                                onClick = { showAddDialog = true },
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Материал кошуу", fontWeight = FontWeight.Bold)
                             }
-                        } else {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // Full-screen photo viewer when user taps any article/recipe/cover photo
+    inspectedPhoto?.let { (photoTitle, base64, url) ->
+        Dialog(
+            onDismissRequest = { inspectedPhoto = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            val photoBmp by rememberBase64Bitmap(base64)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.95f))
+                    .clickable { inspectedPhoto = null }
+            ) {
+                val decoded = photoBmp
+                if (decoded != null && !decoded.isRecycled) {
+                    Image(
+                        bitmap = decoded.asImageBitmap(),
+                        contentDescription = photoTitle,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(12.dp)
+                    )
+                } else if (url.isNotBlank()) {
+                    AsyncImage(
+                        model = url,
+                        contentDescription = photoTitle,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(12.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { inspectedPhoto = null },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                ) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Жабуу", tint = Color.White, modifier = Modifier.size(28.dp))
                 }
             }
         }
@@ -380,14 +673,13 @@ fun TrainingCourseDetailScreen(
     }
 }
 
-private fun moduleVisuals(type: String): Triple<ImageVector, String, Color> = when (type.uppercase()) {
-    "PDF" -> Triple(Icons.Outlined.PictureAsPdf, "PDF", Color(0xFFD97706))
-    "VIDEO" -> Triple(Icons.Outlined.VideoLibrary, "Видео", Color(0xFFDC2626))
-    "AUDIO" -> Triple(Icons.Outlined.Headphones, "Аудио", Color(0xFF9333EA))
-    "RECIPE" -> Triple(Icons.Outlined.RestaurantMenu, "Рецепт", Color(0xFF059669))
-    "EXERCISE" -> Triple(Icons.Outlined.Timer, "Көнүгүү", Color(0xFF2563EB))
-    else -> Triple(Icons.AutoMirrored.Outlined.Article, "Макала", Color(0xFF7C3AED))
-}
+private data class PickerCandidate(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val thumbBase64: String,
+    val thumbUrl: String
+)
 
 @Composable
 private fun AddCourseModuleDialog(
@@ -417,31 +709,33 @@ private fun AddCourseModuleDialog(
         if (uri != null) imageUri = uri
     }
 
-    val candidates: List<Pair<String, String>> = when (selectedType) {
-        "PDF" -> allPdfs.map { it.id to it.title }
-        "VIDEO" -> allVideos.map { it.id to it.title }
-        "AUDIO" -> allAudios.map { it.id to it.title }
-        "RECIPE" -> allRecipes.map { it.id to it.title }
-        "EXERCISE" -> allExercises.map { it.id to it.title }
+    val candidates: List<PickerCandidate> = when (selectedType) {
+        "VIDEO" -> allVideos.map { PickerCandidate(it.id, it.title, if (it.isLongVideo) "Видео" else "Кыска видео", it.coverThumbBase64, it.coverImageUrl) }
+        "AUDIO" -> allAudios.map { PickerCandidate(it.id, it.title, "Аудио", it.coverThumbBase64, it.coverImageUrl) }
+        "RECIPE" -> allRecipes.map { PickerCandidate(it.id, it.title, "${it.prepMinutes} мүн", it.imageThumbBase64, it.imageUrl) }
+        "EXERCISE" -> allExercises.map { PickerCandidate(it.id, it.title, "${it.steps.size} кадам", it.coverThumbBase64, "") }
+        "PDF" -> allPdfs.map { PickerCandidate(it.id, it.title, "${it.pageCount} бет", it.coverThumbBase64, it.coverImageUrl) }
         else -> emptyList()
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Курска бөлүм кошуу", fontWeight = FontWeight.ExtraBold) },
+        title = { Text("Курска материал кошуу", fontWeight = FontWeight.ExtraBold) },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val types = listOf(
-                        "ARTICLE" to "Макала",
-                        "PDF" to "PDF",
+                        "ARTICLE" to "Макала/Сүрөт",
                         "VIDEO" to "Видео",
                         "AUDIO" to "Аудио",
                         "RECIPE" to "Рецепт",
-                        "EXERCISE" to "Көнүгүү"
+                        "EXERCISE" to "Көнүгүү",
+                        "PDF" to "Китеп"
                     )
                     items(types) { (code, lbl) ->
                         FilterChip(
@@ -458,35 +752,71 @@ private fun AddCourseModuleDialog(
                 if (selectedType != "ARTICLE") {
                     if (candidates.isEmpty()) {
                         Text(
-                            "Бул бөлүмдө азырынча даяр материал жок. Биринчи ошол бөлүмдөн кошуп алыңыз.",
+                            "Бул бөлүмдө азырынча материал жок. Биринчи ошол бөлүмдөн жүктөп алыңыз.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
                         Text("Тандаңыз:", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            candidates.take(25).forEach { (id, label) ->
+                            candidates.take(25).forEach { item ->
+                                val bmp by rememberBase64Bitmap(item.thumbBase64)
+                                val selected = linkedId == item.id
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (linkedId == id) MaterialTheme.colorScheme.primaryContainer
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
                                     else MaterialTheme.colorScheme.surfaceContainerLow,
                                     border = BorderStroke(
                                         1.dp,
-                                        if (linkedId == id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                                     ),
-                                    modifier = Modifier.fillMaxWidth().clickable {
-                                        linkedId = id
-                                        if (title.isBlank()) title = label
-                                    }
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            linkedId = item.id
+                                            if (title.isBlank()) title = item.title
+                                        }
                                 ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (linkedId == id) FontWeight.Bold else FontWeight.Normal,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        val decoded = bmp
+                                        if (decoded != null && !decoded.isRecycled) {
+                                            Image(
+                                                bitmap = decoded.asImageBitmap(),
+                                                contentDescription = item.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                            )
+                                        } else if (item.thumbUrl.isNotBlank()) {
+                                            AsyncImage(
+                                                model = item.thumbUrl,
+                                                contentDescription = item.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = item.subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -511,7 +841,7 @@ private fun AddCourseModuleDialog(
                     OutlinedTextField(
                         value = bodyText,
                         onValueChange = { bodyText = it.take(8000) },
-                        label = { Text("Толук текст") },
+                        label = { Text("Макаланын толук тексти") },
                         minLines = 4,
                         maxLines = 8,
                         modifier = Modifier.fillMaxWidth()
@@ -522,7 +852,7 @@ private fun AddCourseModuleDialog(
                     ) {
                         Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (imageUri != null) "Сүрөт тандалды ✓" else "Сүрөт кошуу (кааласа)")
+                        Text(if (imageUri != null) "Сүрөт тандалды ✓" else "Сүрөт кошуу")
                     }
                 }
             }
