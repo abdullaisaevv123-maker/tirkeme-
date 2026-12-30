@@ -256,7 +256,10 @@ data class ArticleItem(
     val authorUid: String = "",
     val authorName: String = "",
     val createdAtMillis: Long = 0L
-)
+) {
+    val isStory: Boolean
+        get() = id.startsWith("story_")
+}
 
 enum class ExerciseScheduleMode(val wireValue: String) {
     DAILY("DAILY"),

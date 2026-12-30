@@ -2546,6 +2546,47 @@ class AppViewModel(
         }
     }
 
+    fun publishAdminStory(
+        title: String,
+        caption: String,
+        imageUri: Uri?,
+        linkedType: String,
+        linkedItemId: String,
+        linkedItemTitle: String
+    ) {
+        if (!isAdmin || _isUploadingMedia.value) return
+        val cleanTitle = title.trim().ifBlank { linkedItemTitle.trim() }
+        if (cleanTitle.isBlank()) return
+        viewModelScope.launch {
+            _isUploadingMedia.value = true
+            var imgThumb = ""
+            if (imageUri != null) {
+                imgThumb = cloudinaryRepo.createTinyImageThumbBase64(imageUri, maxWidthPx = 640, quality = 72)
+                if (imgThumb.length > 58_000) {
+                    imgThumb = cloudinaryRepo.createTinyImageThumbBase64(imageUri, maxWidthPx = 420, quality = 60)
+                }
+            }
+            val storyId = "story_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            val res = cloudV2Repo.publishArticle(
+                title = cleanTitle,
+                subtitle = "",
+                body = caption.trim().ifBlank { cleanTitle },
+                coverImageUrl = "",
+                coverThumbBase64 = imgThumb,
+                linkedType = linkedType,
+                linkedItemId = linkedItemId,
+                linkedItemTitle = linkedItemTitle,
+                language = "ALL",
+                isPinned = false,
+                authorName = uiState.value.prefs.displayName.ifBlank { currentNewsStrings().authorAdmin },
+                explicitId = storyId
+            )
+            _isUploadingMedia.value = false
+            _toastMessage.value = if (res.isSuccess) "История жарыяланды ✓"
+            else currentExtended().studioUploadFailed
+        }
+    }
+
     fun deleteArticle(article: ArticleItem) {
         if (!isAdmin) return
         viewModelScope.launch { cloudV2Repo.deleteArticle(article.id) }

@@ -613,6 +613,19 @@ fun MashyguuApp(
                                 onOpenNews = { viewModel.openNewsScreen() },
                                 onOpenArticleTarget = { t, id -> viewModel.openArticleTarget(t, id) },
                                 onArticleOpenChanged = { isHomeArticleOpen = it },
+                                exerciseTimers = allExerciseTimers,
+                                isPublishingStory = uiState.isUploadingMedia,
+                                onPublishStory = { title, caption, imageUri, linkedType, linkedItemId, linkedItemTitle ->
+                                    viewModel.publishAdminStory(
+                                        title = title,
+                                        caption = caption,
+                                        imageUri = imageUri,
+                                        linkedType = linkedType,
+                                        linkedItemId = linkedItemId,
+                                        linkedItemTitle = linkedItemTitle
+                                    )
+                                },
+                                onDeleteStory = { story -> viewModel.deleteArticle(story) },
                                 listState = homeListState,
                                 contentPadding = contentPad
                             )

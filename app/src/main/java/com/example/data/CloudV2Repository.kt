@@ -570,12 +570,14 @@ class CloudV2Repository(context: Context) {
         linkedItemTitle: String,
         language: String,
         isPinned: Boolean,
-        authorName: String
+        authorName: String,
+        explicitId: String = ""
     ): Result<Unit> = runCatching {
         val myUid = uid()
-        val id = "ar_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        val id = explicitId.trim().takeIf { it.isNotBlank() }?.let { safeId(it) }
+            ?: "ar_${UUID.randomUUID().toString().replace("-", "").take(12)}"
         val safeLang = if (language in setOf("ALL", "KY", "RU", "UZ")) language else "ALL"
-        val safeType = if (linkedType in setOf("", "PDF", "VIDEO", "COURSE", "RECIPE")) linkedType else ""
+        val safeType = if (linkedType in setOf("", "PDF", "VIDEO", "COURSE", "RECIPE", "AUDIO", "EXERCISE")) linkedType else ""
         val payload = mutableMapOf<String, Any>(
             "title" to title.trim().take(140),
             "body" to body.trim().ifBlank { title.trim() }.take(6000),
