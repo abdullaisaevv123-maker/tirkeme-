@@ -31,7 +31,9 @@ import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -61,15 +63,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.ArticleItem
+import com.example.data.SharedPdfItem
 import com.example.data.SharedVideoItem
 
 private enum class LikedFilterTab(val label: String) {
     ALL("Баары"),
+    BOOKS("Китеп"),
     VIDEOS("Видео"),
     ARTICLES("Макала")
 }
 
 private sealed class LikedEntry(val key: String) {
+    data class BookEntry(val book: SharedPdfItem) : LikedEntry("b_${book.id}")
     data class VideoEntry(val video: SharedVideoItem) : LikedEntry("v_${video.id}")
     data class ArticleEntry(val article: ArticleItem) : LikedEntry("a_${article.id}")
 }
@@ -82,16 +87,21 @@ fun LikedItemsScreen(
     onOpenVideo: (SharedVideoItem) -> Unit,
     onUnlikeVideo: (SharedVideoItem) -> Unit,
     onUnlikeArticle: (ArticleItem) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    likedBooks: List<SharedPdfItem> = emptyList(),
+    onOpenBook: (SharedPdfItem) -> Unit = {},
+    onUnlikeBook: (SharedPdfItem) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     var selectedTab by remember { mutableStateOf(LikedFilterTab.ALL) }
     var readingArticle by remember { mutableStateOf<ArticleItem?>(null) }
 
-    val entries = remember(likedVideos, likedArticles, selectedTab) {
+    val entries = remember(likedBooks, likedVideos, likedArticles, selectedTab) {
         when (selectedTab) {
-            LikedFilterTab.ALL -> likedVideos.map { LikedEntry.VideoEntry(it) } +
+            LikedFilterTab.ALL -> likedBooks.map { LikedEntry.BookEntry(it) } +
+                likedVideos.map { LikedEntry.VideoEntry(it) } +
                 likedArticles.map { LikedEntry.ArticleEntry(it) }
+            LikedFilterTab.BOOKS -> likedBooks.map { LikedEntry.BookEntry(it) }
             LikedFilterTab.VIDEOS -> likedVideos.map { LikedEntry.VideoEntry(it) }
             LikedFilterTab.ARTICLES -> likedArticles.map { LikedEntry.ArticleEntry(it) }
         }
@@ -140,12 +150,14 @@ fun LikedItemsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     LikedFilterTab.entries.forEach { tab ->
                         val count = when (tab) {
-                            LikedFilterTab.ALL -> likedVideos.size + likedArticles.size
+                            LikedFilterTab.ALL -> likedBooks.size + likedVideos.size + likedArticles.size
+                            LikedFilterTab.BOOKS -> likedBooks.size
                             LikedFilterTab.VIDEOS -> likedVideos.size
                             LikedFilterTab.ARTICLES -> likedArticles.size
                         }
@@ -209,6 +221,11 @@ fun LikedItemsScreen(
                     ) {
                         items(entries, key = { it.key }) { entry ->
                             when (entry) {
+                                is LikedEntry.BookEntry -> LikedBookRow(
+                                    book = entry.book,
+                                    onOpen = { onOpenBook(entry.book) },
+                                    onUnlike = { onUnlikeBook(entry.book) }
+                                )
                                 is LikedEntry.VideoEntry -> LikedVideoRow(
                                     video = entry.video,
                                     onOpen = { onOpenVideo(entry.video) },
@@ -520,6 +537,103 @@ private fun LikedArticleRow(
             IconButton(
                 onClick = onUnlike,
                 modifier = Modifier.testTag("unlike_article_${article.id}")
+            ) {
+                Icon(
+                    Icons.Filled.Favorite,
+                    contentDescription = "Лайкты алуу",
+                    tint = Color(0xFFE11D48),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LikedBookRow(
+    book: SharedPdfItem,
+    onOpen: () -> Unit,
+    onUnlike: () -> Unit
+) {
+    val bmp by rememberBase64Bitmap(book.coverThumbBase64)
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .testTag("liked_book_${book.id}")
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(68.dp)
+                    .height(94.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                val decoded = bmp
+                when {
+                    book.coverImageUrl.isNotBlank() -> {
+                        AsyncImage(
+                            model = book.coverImageUrl,
+                            contentDescription = book.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    decoded != null && !decoded.isRecycled -> {
+                        Image(
+                            bitmap = decoded.asImageBitmap(),
+                            contentDescription = book.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    else -> {
+                        Icon(
+                            Icons.Outlined.MenuBook,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Китеп",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = book.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = book.uploadedByName.ifBlank { "Chempion Men" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onUnlike,
+                modifier = Modifier.testTag("unlike_book_${book.id}")
             ) {
                 Icon(
                     Icons.Filled.Favorite,

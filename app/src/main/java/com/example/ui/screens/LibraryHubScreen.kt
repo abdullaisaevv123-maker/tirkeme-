@@ -427,7 +427,8 @@ fun LibraryHubScreen(
     // Full-screen section view with clean back arrow
     BackHandler { onSectionOpenChanged(false) }
 
-    val hasNestedDetail = (selectedSubTab == LibrarySubTab.TRAINING && initialSelectedCourse != null) ||
+    val hasNestedDetail = (selectedSubTab == LibrarySubTab.BOOKS) ||
+        (selectedSubTab == LibrarySubTab.TRAINING && initialSelectedCourse != null) ||
         (selectedSubTab == LibrarySubTab.RECIPES && initialSelectedRecipe != null) ||
         (selectedSubTab == LibrarySubTab.EXERCISES && initialSelectedExercise != null)
 
@@ -508,8 +509,11 @@ fun LibraryHubScreen(
                     onOpenSharedPdf = onOpenSharedPdf,
                     onDeleteSharedPdf = onDeleteSharedPdf,
                     contentPadding = childPadding,
-                    showHeader = false,
-                    listState = booksListState
+                    showHeader = true,
+                    listState = booksListState,
+                    currentUserId = currentUserId,
+                    onBack = { onSectionOpenChanged(false) },
+                    onAdminAddClick = { onAdminAddClick(LibrarySubTab.BOOKS) }
                 )
                 LibrarySubTab.TRAINING -> TrainingScreen(
                     uiState = uiState,

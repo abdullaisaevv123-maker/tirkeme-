@@ -385,20 +385,45 @@ fun MashyguuApp(
                         onBack = { viewModel.closePagedPdfReader() },
                         onDownloadLegacyPdf = if (openPagedPdf.secureUrl.isNotBlank()) {
                             { viewModel.openLegacyPdfFallback(openPagedPdf) }
-                        } else null
+                        } else null,
+                        balanceKgs = uiState.wallet.balanceKgs,
+                        isPurchasing = uiState.isPurchasing,
+                        onBuyNowClick = { viewModel.purchaseSharedPdfDirectly(openPagedPdf) },
+                        onTopUpClick = {
+                            viewModel.closePagedPdfReader()
+                            viewModel.openSupportChat()
+                        }
                     )
                 }
             }
 
             openPdf != null -> {
                 key(openPdf.id) {
+                    val linkedShared = remember(openPdf.id, uiState.sharedPdfs) {
+                        if (openPdf.id.startsWith("cloud_")) {
+                            val sharedId = openPdf.id.removePrefix("cloud_")
+                            uiState.sharedPdfs.find { it.id == sharedId }
+                        } else null
+                    }
+                    val unlocked = linkedShared == null || isAdmin || linkedShared.priceKgs == 0 ||
+                        purchasedIds.contains(PurchaseItem.keyFor(UploadContentType.PDF, linkedShared.id))
                     PdfReaderScreen(
                         pdf = openPdf,
                         readerTheme = uiState.prefs.readerTheme,
                         renderPage = { pageIdx, widthPx -> viewModel.renderPdfPage(openPdf, pageIdx, widthPx) },
                         onPageChanged = { pageIdx -> viewModel.updatePdfPage(openPdf.id, pageIdx) },
                         onToggleBookmark = { pageIdx -> viewModel.togglePdfBookmark(openPdf, pageIdx) },
-                        onBack = { viewModel.closePdfReader() }
+                        onBack = { viewModel.closePdfReader() },
+                        priceKgs = linkedShared?.priceKgs ?: 0,
+                        isUnlocked = unlocked,
+                        freePreviewPages = 5,
+                        balanceKgs = uiState.wallet.balanceKgs,
+                        isPurchasing = uiState.isPurchasing,
+                        onBuyNowClick = linkedShared?.let { sPdf -> { viewModel.purchaseSharedPdfDirectly(sPdf) } },
+                        onTopUpClick = {
+                            viewModel.closePdfReader()
+                            viewModel.openSupportChat()
+                        }
                     )
                 }
             }
@@ -799,6 +824,7 @@ fun MashyguuApp(
                                 onOpenWallet = { viewModel.openWalletSheet() },
                                 onOpenPurchased = { viewModel.openPurchasedItems(it) },
                                 onLoadAllLikes = { viewModel.loadAllMyLikes() },
+                                onOpenLikedBook = { book -> viewModel.openSharedPdf(book) },
                                 onOpenLikedVideo = { vid -> viewModel.openVideoFromProfile(vid) },
                                 onUnlikeVideo = { vid -> viewModel.toggleVideoLike(vid.id, true) },
                                 onUnlikeArticle = { art -> viewModel.toggleArticleLike(art.id, true) },

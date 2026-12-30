@@ -1371,8 +1371,8 @@ class AppViewModel(
     suspend fun ensureDriveToken(forceRefresh: Boolean = false): String? {
         val current = _driveAccessToken.value
         if (!forceRefresh && !current.isNullOrBlank()) return current
-        val primary = requestSilentTokenForScope(GOOGLE_DRIVE_FILE_SCOPE)
-        val token = primary ?: requestSilentTokenForScope(GOOGLE_DRIVE_APP_FILE_SCOPE)
+        val primary = requestSilentTokenForScope(GOOGLE_DRIVE_APP_FILE_SCOPE)
+        val token = primary ?: requestSilentTokenForScope(GOOGLE_DRIVE_FILE_SCOPE)
         if (token != null) {
             _driveAccessToken.value = token
         } else if (forceRefresh) {
@@ -2200,6 +2200,35 @@ class AppViewModel(
         }
     }
 
+    fun purchaseSharedPdfDirectly(pdf: SharedPdfItem) {
+        if (_isPurchasing.value) return
+        val currentBalance = uiState.value.wallet.balanceKgs
+        if (currentBalance < pdf.priceKgs.toLong()) {
+            openSupportChat()
+            return
+        }
+        val target = PaywallTarget(
+            itemType = UploadContentType.PDF,
+            itemId = pdf.id,
+            title = pdf.title,
+            previewText = pdf.previewText.ifBlank { pdf.description },
+            priceKgs = pdf.priceKgs,
+            coverThumbBase64 = pdf.coverThumbBase64,
+            language = pdf.language,
+            isAdultContent = pdf.isAdultContent
+        )
+        viewModelScope.launch {
+            _isPurchasing.value = true
+            val res = cloudRepo.purchaseItemAtomically(target)
+            _isPurchasing.value = false
+            if (res.isSuccess) {
+                _toastMessage.value = currentWalletStrings().paywallPurchasedToast(target.title)
+            } else {
+                _toastMessage.value = currentWalletStrings().paywallPurchaseFailedToast
+            }
+        }
+    }
+
     fun savePaymentBank(name: String, accountNumber: String, recipientName: String, qrUri: Uri?) {
         if (!isAdmin) return
         viewModelScope.launch {
@@ -2806,12 +2835,8 @@ class AppViewModel(
             _openPagedPdfId.value = shared.id
             return
         }
-        if (!skipLockCheck && !isAdmin && shared.priceKgs > 0 &&
-            !uiState.value.purchasedKeys.contains(PurchaseItem.keyFor(UploadContentType.PDF, shared.id))
-        ) {
-            openPaywallForPdf(shared)
-            return
-        }
+        // Paid Drive PDFs open directly into the reader so the first 5 pages are readable for free;
+        // pages 6+ present the live balance purchase / top-up gate.
         openLegacyPdfFallback(shared)
     }
 

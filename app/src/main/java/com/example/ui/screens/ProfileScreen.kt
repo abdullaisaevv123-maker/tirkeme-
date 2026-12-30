@@ -82,13 +82,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.AppLanguage
 import com.example.data.ArticleItem
+import com.example.data.BookLikesStore
 import com.example.data.DriveFileSummary
 import com.example.data.DriveFolderTarget
 import com.example.data.LocalAppStrings
@@ -98,6 +101,7 @@ import com.example.data.LocalV3Strings
 import com.example.data.LocalV4Strings
 import com.example.data.LocalWalletStrings
 import com.example.data.PurchasedFilter
+import com.example.data.SharedPdfItem
 import com.example.data.SharedVideoItem
 import com.example.data.UploadContentType
 import com.example.ui.MainUiState
@@ -126,6 +130,7 @@ fun ProfileScreen(
     onOpenWallet: () -> Unit,
     onOpenPurchased: (PurchasedFilter) -> Unit,
     onLoadAllLikes: () -> Unit = {},
+    onOpenLikedBook: (SharedPdfItem) -> Unit = {},
     onOpenLikedVideo: (SharedVideoItem) -> Unit = {},
     onUnlikeVideo: (SharedVideoItem) -> Unit = {},
     onUnlikeArticle: (ArticleItem) -> Unit = {},
@@ -166,6 +171,7 @@ fun ProfileScreen(
     val v2 = LocalV2Strings.current
     val v3 = LocalV3Strings.current
     val v4 = LocalV4Strings.current
+    val context = LocalContext.current
 
     var showEditDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
@@ -184,6 +190,15 @@ fun ProfileScreen(
         onDispose { onSettingsOpenChanged(false) }
     }
 
+    androidx.compose.runtime.LaunchedEffect(uiState.userId) {
+        BookLikesStore.ensureLoaded(context, uiState.userId)
+    }
+    val bookLikesMap by BookLikesStore.likesByUser.collectAsStateWithLifecycle()
+    val likedBooks = remember(uiState.sharedPdfs, bookLikesMap, uiState.userId) {
+        val uid = uiState.userId.trim().ifBlank { "default" }
+        val ids = bookLikesMap[uid].orEmpty()
+        uiState.sharedPdfs.filter { ids.contains(it.id) }
+    }
     val likedVideos = remember(uiState.sharedVideos, uiState.videoLikesMap, uiState.userId) {
         val uid = uiState.userId
         if (uid.isBlank()) emptyList()
@@ -194,7 +209,7 @@ fun ProfileScreen(
         if (uid.isBlank()) emptyList()
         else uiState.articles.filter { uiState.articleLikesMap[it.id]?.contains(uid) == true }
     }
-    val totalLikedCount = likedVideos.size + likedArticles.size
+    val totalLikedCount = likedBooks.size + likedVideos.size + likedArticles.size
 
     val displayName = uiState.prefs.displayName.ifBlank { userDisplayName.ifBlank { ex.homeDefaultName } }
     val booksCount = uiState.purchases.count { it.itemType == UploadContentType.PDF }
@@ -474,7 +489,7 @@ fun ProfileScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Видео: ${likedVideos.size} • Макала: ${likedArticles.size}",
+                            text = "Китеп: ${likedBooks.size} • Видео: ${likedVideos.size} • Макала: ${likedArticles.size}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -500,6 +515,14 @@ fun ProfileScreen(
         LikedItemsScreen(
             likedVideos = likedVideos,
             likedArticles = likedArticles,
+            likedBooks = likedBooks,
+            onOpenBook = { book ->
+                showLikedScreen = false
+                onOpenLikedBook(book)
+            },
+            onUnlikeBook = { book ->
+                BookLikesStore.unlike(context, uiState.userId, book.id)
+            },
             onOpenVideo = { vid ->
                 showLikedScreen = false
                 onOpenLikedVideo(vid)

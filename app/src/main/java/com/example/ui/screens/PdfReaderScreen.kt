@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -44,7 +45,12 @@ import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.ViewDay
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -55,6 +61,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -110,7 +117,14 @@ fun PdfReaderScreen(
     renderPage: suspend (pageIndex: Int, targetWidthPx: Int) -> Bitmap?,
     onPageChanged: (Int) -> Unit,
     onToggleBookmark: (Int) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    priceKgs: Int = 0,
+    isUnlocked: Boolean = true,
+    freePreviewPages: Int = 5,
+    balanceKgs: Long = 0L,
+    isPurchasing: Boolean = false,
+    onBuyNowClick: (() -> Unit)? = null,
+    onTopUpClick: (() -> Unit)? = null
 ) {
     BackHandler { onBack() }
     val s = LocalAppStrings.current
@@ -279,15 +293,29 @@ fun PdfReaderScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            PdfPageView(
-                                pdfId = pdf.id,
-                                pageIndex = pageIndex,
-                                targetWidthPx = targetWidthPx,
-                                allowHorizontalSwipe = true,
-                                colorFilter = pdfColorFilter,
-                                renderPage = renderPage,
-                                onTap = { showChrome = !showChrome }
-                            )
+                            val isLockedPage = !isUnlocked && priceKgs > 0 && pageIndex >= freePreviewPages
+                            if (isLockedPage) {
+                                PdfPaywallGateCard(
+                                    freeLimit = freePreviewPages,
+                                    totalPages = safeTotal,
+                                    priceKgs = priceKgs,
+                                    balanceKgs = balanceKgs,
+                                    isPurchasing = isPurchasing,
+                                    onBuyNowClick = { onBuyNowClick?.invoke() },
+                                    onTopUpClick = { onTopUpClick?.invoke() },
+                                    onTap = { showChrome = !showChrome }
+                                )
+                            } else {
+                                PdfPageView(
+                                    pdfId = pdf.id,
+                                    pageIndex = pageIndex,
+                                    targetWidthPx = targetWidthPx,
+                                    allowHorizontalSwipe = true,
+                                    colorFilter = pdfColorFilter,
+                                    renderPage = renderPage,
+                                    onTap = { showChrome = !showChrome }
+                                )
+                            }
                             // Subtle book-spine inner shadow gradient on left edge
                             Box(
                                 modifier = Modifier
@@ -324,15 +352,29 @@ fun PdfReaderScreen(
                             .fillMaxWidth()
                             .height(maxHeight * 0.84f)
                     ) {
-                        PdfPageView(
-                            pdfId = pdf.id,
-                            pageIndex = pageIndex,
-                            targetWidthPx = targetWidthPx,
-                            allowHorizontalSwipe = false,
-                            colorFilter = pdfColorFilter,
-                            renderPage = renderPage,
-                            onTap = { showChrome = !showChrome }
-                        )
+                        val isLockedPage = !isUnlocked && priceKgs > 0 && pageIndex >= freePreviewPages
+                        if (isLockedPage) {
+                            PdfPaywallGateCard(
+                                freeLimit = freePreviewPages,
+                                totalPages = safeTotal,
+                                priceKgs = priceKgs,
+                                balanceKgs = balanceKgs,
+                                isPurchasing = isPurchasing,
+                                onBuyNowClick = { onBuyNowClick?.invoke() },
+                                onTopUpClick = { onTopUpClick?.invoke() },
+                                onTap = { showChrome = !showChrome }
+                            )
+                        } else {
+                            PdfPageView(
+                                pdfId = pdf.id,
+                                pageIndex = pageIndex,
+                                targetWidthPx = targetWidthPx,
+                                allowHorizontalSwipe = false,
+                                colorFilter = pdfColorFilter,
+                                renderPage = renderPage,
+                                onTap = { showChrome = !showChrome }
+                            )
+                        }
                     }
                 }
             }
@@ -563,6 +605,138 @@ fun PdfReaderScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PdfPaywallGateCard(
+    freeLimit: Int,
+    totalPages: Int,
+    priceKgs: Int,
+    balanceKgs: Long,
+    isPurchasing: Boolean,
+    onBuyNowClick: () -> Unit,
+    onTopUpClick: () -> Unit,
+    onTap: () -> Unit
+) {
+    val canAfford = balanceKgs >= priceKgs.toLong()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(onClick = onTap)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = if (canAfford) "Китепти улантуу үчүн сатып алыңыз" else "Балансыңыз жетиштүү эмес — толтуруңуз",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "Биринчи $freeLimit бетти акысыз окудуңуз (жалпы $totalPages бет).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Китептин баасы",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "$priceKgs сом",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Балансыңыз",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "$balanceKgs сом",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (canAfford) Color(0xFF15803D) else MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+                Button(
+                    onClick = { if (canAfford) onBuyNowClick() else onTopUpClick() },
+                    enabled = !isPurchasing,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (canAfford) MaterialTheme.colorScheme.primary else Color(0xFFD97706)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("pdf_reader_unlock_btn")
+                ) {
+                    if (isPurchasing) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.4.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (canAfford) "Сатып алуу ($priceKgs сом)" else "Толтуруу",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
     }

@@ -28,17 +28,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.School
-import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -72,194 +71,6 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-@Composable
-fun HomeShortsShelf(
-    videos: List<SharedVideoItem>,
-    onOpenVideo: (SharedVideoItem) -> Unit,
-    onSeeAllVideos: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    if (videos.isEmpty()) return
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFFE11D48).copy(alpha = 0.14f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        tint = Color(0xFFE11D48),
-                        modifier = Modifier.padding(4.dp).size(16.dp)
-                    )
-                }
-                Text(
-                    text = "Кыска видеолор",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color.Transparent,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clickable(onClick = onSeeAllVideos)
-                    .testTag("home_shorts_see_all")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "Баары",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Icon(
-                        Icons.AutoMirrored.Outlined.ArrowForward,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(videos.take(10), key = { it.id }) { video ->
-                HomeShortCard(video = video, onClick = { onOpenVideo(video) })
-            }
-        }
-    }
-}
-
-@Composable
-private fun HomeShortCard(
-    video: SharedVideoItem,
-    onClick: () -> Unit
-) {
-    val decoded by rememberThumbBitmap(video.coverThumbBase64)
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-        modifier = Modifier
-            .width(136.dp)
-            .height(216.dp)
-            .clickable(onClick = onClick)
-            .testTag("home_short_card_${video.id}")
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            when {
-                decoded != null && !decoded!!.isRecycled -> {
-                    Image(
-                        bitmap = decoded!!.asImageBitmap(),
-                        contentDescription = video.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                video.coverImageUrl.isNotBlank() -> {
-                    AsyncImage(
-                        model = video.coverImageUrl,
-                        contentDescription = video.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                else -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0xFF0F2F2A),
-                                        Color(0xFF1A4D43),
-                                        Color(0xFF0A1E1B)
-                                    )
-                                )
-                            )
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.25f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.85f)
-                            )
-                        )
-                    )
-            )
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Color.Black.copy(alpha = 0.58f),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp)
-            ) {
-                Text(
-                    text = formatVideoBadge(video),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                )
-            }
-            Surface(
-                shape = CircleShape,
-                color = Color.White.copy(alpha = 0.24f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-            Text(
-                text = video.title,
-                style = MaterialTheme.typography.labelMedium.copy(lineHeight = 16.sp),
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(10.dp)
-            )
-        }
-    }
-}
 
 @Composable
 fun HomeMixArticleCard(
@@ -482,8 +293,8 @@ fun HomeMixArticleCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                val likeBg = if (isLiked) Color(0xFFF59E0B).copy(alpha = 0.18f) else Color.Transparent
-                val likeFg = if (isLiked) Color(0xFFB45309) else MaterialTheme.colorScheme.onSurfaceVariant
+                val likeBg = if (isLiked) Color(0xFFE11D48).copy(alpha = 0.14f) else Color.Transparent
+                val likeFg = if (isLiked) Color(0xFFE11D48) else MaterialTheme.colorScheme.onSurfaceVariant
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
@@ -497,14 +308,14 @@ fun HomeMixArticleCard(
                         .testTag("article_like_btn_${article.id}")
                 ) {
                     Icon(
-                        imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                        contentDescription = "Класс",
+                        imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = "Лайк",
                         tint = likeFg,
                         modifier = Modifier.size(19.dp)
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = if (likesCount > 0) "Класс $likesCount" else "Класс",
+                        text = if (likesCount > 0) "Лайк $likesCount" else "Лайк",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = likeFg,

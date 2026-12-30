@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.DriveConnectionItem
 import com.example.data.DriveFileSummary
 import com.example.data.DriveFolderTarget
+import com.example.data.FirebaseSafety
 import com.example.data.GOOGLE_DRIVE_APP_FILE_SCOPE
 import com.example.data.GOOGLE_DRIVE_FILE_SCOPE
 import com.example.data.GoogleDriveRepository
@@ -83,6 +84,8 @@ import com.example.data.LocalV4Strings
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
+import com.google.firebase.auth.OAuthCredential
+import com.google.firebase.auth.OAuthProvider
 import kotlinx.coroutines.launch
 
 /**
@@ -259,8 +262,63 @@ fun AdminDriveSection(
             }
     }
 
+    fun launchBrowserOAuthConnect(scopeUri: String = GOOGLE_DRIVE_APP_FILE_SCOPE) {
+        if (activity == null) {
+            connectErrorText = v4.driveConnectFailedToast
+            Toast.makeText(context, v4.driveConnectFailedToast, Toast.LENGTH_LONG).show()
+            return
+        }
+        val fbUser = FirebaseSafety.authOrNull(context)?.currentUser
+        if (fbUser == null) {
+            connectErrorText = "Google аккаунтка кириңиз ($currentAdminEmail), анан кайра басыңыз."
+            return
+        }
+        connectErrorText = null
+        lastRequestedScope = scopeUri
+        isBusy = true
+        val provider = OAuthProvider.newBuilder("google.com")
+            .setScopes(listOf(scopeUri))
+            .addCustomParameter("prompt", "consent")
+            .apply {
+                if (currentAdminEmail.isNotBlank()) {
+                    addCustomParameter("login_hint", currentAdminEmail)
+                }
+            }
+            .build()
+        fbUser.startActivityForReauthenticateWithProvider(activity, provider)
+            .addOnSuccessListener { authRes ->
+                val token = (authRes.credential as? OAuthCredential)?.accessToken
+                if (!token.isNullOrBlank()) {
+                    connectErrorText = null
+                    fullScopeBlocked = false
+                    onAccessTokenObtained(token)
+                    if (myConnection == null) {
+                        autoEnsureMissingFolder(token, folderTarget)
+                    } else {
+                        isBusy = false
+                        Toast.makeText(context, v4.driveConnectedToast(currentAdminEmail), Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    isBusy = false
+                    connectErrorText = "Браузерден Google Drive токени келген жок. Кайра аракет кылып көрүңүз."
+                }
+            }
+            .addOnFailureListener { err ->
+                isBusy = false
+                val msg = err.localizedMessage?.take(180).orEmpty().ifBlank { err.javaClass.simpleName }
+                connectErrorText = when {
+                    msg.contains("mismatch", ignoreCase = true) || msg.contains("different", ignoreCase = true) ->
+                        "Тандалган аккаунт тиркемеге кирген аккаунт ($currentAdminEmail) менен бирдей болушу керек."
+                    msg.contains("cancel", ignoreCase = true) ->
+                        "Терезе жабылды. Кайра басып «Уруксат берүү / Продолжить» баскычын басыңыз."
+                    else -> "${v4.driveConnectFailedToast} ($msg)"
+                }
+                Toast.makeText(context, connectErrorText, Toast.LENGTH_LONG).show()
+            }
+    }
+
     fun launchDriveConnect() {
-        launchDriveConnectWithScope(GOOGLE_DRIVE_FILE_SCOPE)
+        launchBrowserOAuthConnect(GOOGLE_DRIVE_APP_FILE_SCOPE)
     }
 
     fun openDriveFolderUrl(folderId: String) {
@@ -380,100 +438,62 @@ fun AdminDriveSection(
             }
 
             if (!isConnected) {
-                if (fullScopeBlocked) {
-                    Button(
-                        onClick = { launchDriveConnectWithScope(GOOGLE_DRIVE_APP_FILE_SCOPE) },
-                        enabled = !isBusy,
+                Button(
+                    onClick = { launchBrowserOAuthConnect(GOOGLE_DRIVE_APP_FILE_SCOPE) },
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_drive_connect_btn")
+                ) {
+                    if (isBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Браузер аркылуу туташуу", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (!connectErrorText.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("admin_drive_connect_app_scope_btn")
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        if (isBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                        } else {
-                            Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("drive.file менен туташуу", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        Text(
+                            text = connectErrorText.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
                     }
-                    if (!connectErrorText.isNullOrBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = connectErrorText.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = ::launchDriveConnect,
-                        enabled = !isBusy,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("admin_drive_connect_btn")
-                    ) {
-                        Text("Толук Диск (drive) кайра", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                } else {
-                    Button(
-                        onClick = ::launchDriveConnect,
-                        enabled = !isBusy,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("admin_drive_connect_btn")
-                    ) {
-                        if (isBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                        } else {
-                            Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(v4.driveConnectBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    if (!connectErrorText.isNullOrBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = connectErrorText.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { launchDriveConnectWithScope(GOOGLE_DRIVE_APP_FILE_SCOPE) },
-                        enabled = !isBusy,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("admin_drive_connect_app_scope_btn")
-                    ) {
-                        Text("drive.file менен туташуу", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                }
+                OutlinedButton(
+                    onClick = { launchBrowserOAuthConnect(GOOGLE_DRIVE_FILE_SCOPE) },
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_drive_connect_full_browser_btn")
+                ) {
+                    Text("Толук Диск (браузер)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = { launchDriveConnectWithScope(GOOGLE_DRIVE_APP_FILE_SCOPE) },
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_drive_connect_app_scope_btn")
+                ) {
+                    Text("Play Services (drive.file)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             } else {
                 val targetsToShow = if (isSettingsMode) {

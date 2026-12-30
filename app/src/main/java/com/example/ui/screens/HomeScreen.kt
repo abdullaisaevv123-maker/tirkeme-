@@ -35,12 +35,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -84,9 +84,7 @@ import com.example.ui.MainUiState
 import com.example.ui.components.CreateStoryDialog
 import com.example.ui.components.HomeMixArticleCard
 import com.example.ui.components.HomeRectStoriesStrip
-import com.example.ui.components.HomeShortsShelf
 import com.example.ui.components.HomeStoryEntry
-import com.example.ui.components.PillBadge
 import com.example.ui.components.StoryStatusViewerDialog
 import com.example.ui.components.VideoCommentsSheet
 import com.example.ui.components.linkedTypeLabel
@@ -154,47 +152,24 @@ fun HomeScreen(
 
     val permanentStories = remember(articles) { articles.filter { it.isStory } }
     val feedPosts = remember(articles) { articles.filterNot { it.isStory } }
-    val feedVideos = remember(uiState.sharedVideos) {
-        uiState.sharedVideos.sortedBy { if (it.isLongVideo) 1 else 0 }
-    }
 
-    val storyEntries = remember(latestNews, hasUnreadNews, permanentStories, ns.cardTitle) {
-        buildList {
-            if (latestNews != null) {
-                add(
-                    HomeStoryEntry(
-                        id = "news_${latestNews.id}",
-                        title = latestNews.title.ifBlank { ns.cardTitle },
-                        caption = latestNews.summary.ifBlank { latestNews.body },
-                        authorName = latestNews.authorName.ifBlank { "Chempion Men" },
-                        imageUrl = latestNews.coverImageUrl,
-                        thumbBase64 = latestNews.coverThumbBase64,
-                        icon = Icons.Outlined.Campaign,
-                        isAccent = true,
-                        hasBadgeDot = hasUnreadNews,
-                        isNewsEntry = true
-                    )
-                )
-            }
-            permanentStories.forEach { st ->
-                add(
-                    HomeStoryEntry(
-                        id = st.id,
-                        title = st.title,
-                        caption = st.body,
-                        authorName = st.authorName.ifBlank { "Chempion Men" },
-                        imageUrl = st.coverImageUrl,
-                        thumbBase64 = st.coverThumbBase64,
-                        linkedType = st.linkedType,
-                        linkedItemId = st.linkedItemId,
-                        linkedItemTitle = st.linkedItemTitle,
-                        icon = Icons.Outlined.Campaign,
-                        isAccent = st.linkedType.isNotBlank(),
-                        isPermanentStory = true,
-                        sourceArticle = st
-                    )
-                )
-            }
+    val storyEntries = remember(permanentStories) {
+        permanentStories.map { st ->
+            HomeStoryEntry(
+                id = st.id,
+                title = st.title,
+                caption = st.body,
+                authorName = st.authorName.ifBlank { "Chempion Men" },
+                imageUrl = st.coverImageUrl,
+                thumbBase64 = st.coverThumbBase64,
+                linkedType = st.linkedType,
+                linkedItemId = st.linkedItemId,
+                linkedItemTitle = st.linkedItemTitle,
+                icon = Icons.Outlined.Campaign,
+                isAccent = st.linkedType.isNotBlank(),
+                isPermanentStory = true,
+                sourceArticle = st
+            )
         }
     }
 
@@ -321,101 +296,7 @@ fun HomeScreen(
                 }
             }
 
-            // 3. Compact News Pulse Card (when announcement exists)
-            if (latestNews != null) {
-                item(key = "home_news_card") {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (hasUnreadNews) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (hasUnreadNews) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .clickable(onClick = onOpenNews)
-                            .testTag("home_news_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (hasUnreadNews) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Outlined.Campaign,
-                                        contentDescription = ns.cardTitle,
-                                        tint = if (hasUnreadNews) MaterialTheme.colorScheme.onPrimary
-                                        else MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = ns.cardTitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    if (hasUnreadNews) {
-                                        PillBadge(
-                                            text = ns.badgeNew,
-                                            containerColor = MaterialTheme.colorScheme.error,
-                                            contentColor = MaterialTheme.colorScheme.onError
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = latestNews.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Icon(
-                                Icons.AutoMirrored.Outlined.ArrowForward,
-                                contentDescription = ns.homeSeeAllBtn,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 4. Shorts vertical 9:16 Quick Video Carousel
-            if (feedVideos.isNotEmpty()) {
-                item(key = "home_shorts_shelf") {
-                    HomeShortsShelf(
-                        videos = feedVideos,
-                        onOpenVideo = { video -> onOpenArticleTarget("VIDEO", video.id) },
-                        onSeeAllVideos = { onOpenArticleTarget("VIDEO", "") }
-                    )
-                }
-            }
-
-            // 5. Feed Posts (no "Макала" heading or chip label!)
+            // 3. Feed Posts (News & Shorts removed from Home per user request)
             if (feedPosts.isEmpty() && isAdmin) {
                 item(key = "home_admin_empty_prompt") {
                     Surface(
@@ -585,8 +466,8 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            val likeBg = if (isLiked) Color(0xFFF59E0B).copy(alpha = 0.2f) else Color.Transparent
-                            val likeFg = if (isLiked) Color(0xFFB45309) else MaterialTheme.colorScheme.onSurface
+                            val likeBg = if (isLiked) Color(0xFFE11D48).copy(alpha = 0.14f) else Color.Transparent
+                            val likeFg = if (isLiked) Color(0xFFE11D48) else MaterialTheme.colorScheme.onSurface
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
@@ -600,14 +481,14 @@ fun HomeScreen(
                                     .testTag("article_reader_like_btn")
                             ) {
                                 Icon(
-                                    imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
-                                    contentDescription = "Класс",
+                                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Лайк",
                                     tint = likeFg,
                                     modifier = Modifier.size(21.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (likesSet.isNotEmpty()) "${likesSet.size} Класс" else "Класс",
+                                    text = if (likesSet.isNotEmpty()) "${likesSet.size} Лайк" else "Лайк",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = likeFg

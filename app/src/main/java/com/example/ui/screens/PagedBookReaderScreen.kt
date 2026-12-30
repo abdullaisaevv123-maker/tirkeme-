@@ -17,7 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
@@ -183,7 +182,7 @@ private fun eyeCareColorFilter(mode: BookEyeCareMode): ColorFilter? = when (mode
  * - Realistic 3D book page-turn rotation around spine with subtle depth shadow
  * - Eye-care reading modes (Day / Sepia / Night dark invert) + comfort dimmer slider
  * - Automatic last-page resume & reading progress % bar persisted locally per book
- * - Persistent bookmarks with quick jump sheet + right-edge vertical scrollbar rail
+ * - Persistent bookmarks with quick jump sheet
  * - Keep-screen-on while reading + Double-tap & pinch-to-zoom + Paywall gate
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -194,7 +193,11 @@ fun PagedBookReaderScreen(
     isUnlocked: Boolean,
     onUnlockClick: () -> Unit,
     onBack: () -> Unit,
-    onDownloadLegacyPdf: (() -> Unit)? = null
+    onDownloadLegacyPdf: (() -> Unit)? = null,
+    balanceKgs: Long = 0L,
+    isPurchasing: Boolean = false,
+    onBuyNowClick: (() -> Unit)? = null,
+    onTopUpClick: (() -> Unit)? = null
 ) {
     BackHandler(onBack = onBack)
     val s = LocalAppStrings.current
@@ -226,7 +229,7 @@ fun PagedBookReaderScreen(
         pages.filter { it.pdfId.isBlank() || it.pdfId == book.id }.sortedBy { it.index }
     }
     val totalPages = maxOf(book.pageCount, sortedPages.size).coerceAtLeast(1)
-    val freeLimit = book.freePreviewPages.coerceAtLeast(0)
+    val freeLimit = if (!isUnlocked && book.priceKgs > 0) 5 else book.freePreviewPages.coerceAtLeast(0)
 
     val savedStartPage = remember(book.id, totalPages) {
         prefs.getInt("last_page_${book.id}", 0).coerceIn(0, totalPages - 1)
@@ -249,7 +252,6 @@ fun PagedBookReaderScreen(
     var showJumpDialog by remember { mutableStateOf(false) }
     var showBookmarksSheet by remember { mutableStateOf(false) }
     var showDimmerPanel by remember { mutableStateOf(false) }
-    var isDraggingRail by remember { mutableStateOf(false) }
 
     val pageFilter = remember(eyeMode) { eyeCareColorFilter(eyeMode) }
     val readerBg = when (eyeMode) {
@@ -445,34 +447,94 @@ fun PagedBookReaderScreen(
                                             )
                                         }
                                     }
+                                    val canAfford = balanceKgs >= book.priceKgs.toLong()
                                     Text(
-                                        text = v2.bookPaywallTitle,
+                                        text = if (canAfford) "Китепти улантуу үчүн сатып алыңыз" else "Балансыңыз жетиштүү эмес — толтуруңуз",
                                         style = MaterialTheme.typography.headlineSmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
-                                        text = v2.bookPaywallBody(freeLimit, totalPages),
+                                        text = "Биринчи $freeLimit бетти акысыз окудуңуз (жалпы $totalPages бет).",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
                                     )
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "Китептин баасы",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = "${book.priceKgs} сом",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "Балансыңыз",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = "$balanceKgs сом",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (canAfford) Color(0xFF15803D) else MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
                                     Button(
-                                        onClick = onUnlockClick,
+                                        onClick = {
+                                            if (canAfford) {
+                                                onBuyNowClick?.invoke() ?: onUnlockClick()
+                                            } else {
+                                                onTopUpClick?.invoke() ?: onUnlockClick()
+                                            }
+                                        },
+                                        enabled = !isPurchasing,
                                         shape = RoundedCornerShape(16.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (canAfford) MaterialTheme.colorScheme.primary else Color(0xFFD97706)
+                                        ),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(52.dp)
                                             .testTag("paged_reader_unlock_btn")
                                     ) {
-                                        Icon(Icons.Outlined.MenuBook, contentDescription = null, modifier = Modifier.size(20.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = v2.bookPaywallBtn(book.priceKgs),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                        if (isPurchasing) {
+                                            CircularProgressIndicator(
+                                                color = Color.White,
+                                                strokeWidth = 2.4.dp,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        } else {
+                                            Icon(Icons.Outlined.MenuBook, contentDescription = null, modifier = Modifier.size(20.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = if (canAfford) "Сатып алуу (${book.priceKgs} сом)" else "Толтуруу",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -616,30 +678,9 @@ fun PagedBookReaderScreen(
                 }
             }
 
-            // Right-edge Vertical Side Scrollbar Rail
-            AnimatedVisibility(
-                visible = showControls && totalPages > 1 && !isCurrentPageZoomed,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(top = 92.dp, bottom = 148.dp, end = 6.dp)
-            ) {
-                VerticalPageScrollRail(
-                    currentPage = pagerState.currentPage,
-                    totalPages = totalPages,
-                    onJumpToPage = { targetIdx ->
-                        scope.launch {
-                            pagerState.scrollToPage(targetIdx.coerceIn(0, totalPages - 1))
-                        }
-                    },
-                    onDraggingChanged = { isDraggingRail = it }
-                )
-            }
-
             // Modern Floating Reader HUD Dock (progress %, Jump pill, Eye-Care Theme Swatches, Dimmer)
             AnimatedVisibility(
-                visible = showControls || isDraggingRail,
+                visible = showControls,
                 enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                 exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
                 modifier = Modifier
@@ -1007,77 +1048,6 @@ private fun EyeCareSwatchButton(
                 fontWeight = FontWeight.ExtraBold,
                 color = textColor
             )
-        }
-    }
-}
-
-@Composable
-private fun VerticalPageScrollRail(
-    currentPage: Int,
-    totalPages: Int,
-    onJumpToPage: (Int) -> Unit,
-    onDraggingChanged: (Boolean) -> Unit
-) {
-    val maxIdx = (totalPages - 1).coerceAtLeast(1)
-    val fraction = (currentPage.toFloat() / maxIdx.toFloat()).coerceIn(0f, 1f)
-    BoxWithConstraints(
-        modifier = Modifier
-            .width(36.dp)
-            .fillMaxHeight()
-            .pointerInput(totalPages) {
-                detectTapGestures { offset ->
-                    val frac = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    onJumpToPage((frac * maxIdx).roundToInt())
-                }
-            }
-            .pointerInput(totalPages) {
-                detectVerticalDragGestures(
-                    onDragStart = { onDraggingChanged(true) },
-                    onDragEnd = { onDraggingChanged(false) },
-                    onDragCancel = { onDraggingChanged(false) },
-                    onVerticalDrag = { change, _ ->
-                        change.consume()
-                        val frac = (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        onJumpToPage((frac * maxIdx).roundToInt())
-                    }
-                )
-            }
-            .testTag("paged_reader_side_scrollbar"),
-        contentAlignment = Alignment.TopCenter
-    ) {
-        val trackHeightPx = constraints.maxHeight.toFloat()
-        val thumbSizeDp = 28.dp
-        val usablePx = (trackHeightPx - with(androidx.compose.ui.platform.LocalDensity.current) { thumbSizeDp.toPx() })
-            .coerceAtLeast(1f)
-
-        // Track pill
-        Box(
-            modifier = Modifier
-                .width(6.dp)
-                .fillMaxHeight()
-                .background(
-                    MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.22f),
-                    RoundedCornerShape(999.dp)
-                )
-        )
-        // Draggable thumb
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary,
-            shadowElevation = 4.dp,
-            modifier = Modifier
-                .offset { IntOffset(x = 0, y = (fraction * usablePx).roundToInt()) }
-                .size(thumbSizeDp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = "${currentPage + 1}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    maxLines = 1
-                )
-            }
         }
     }
 }
